@@ -1,12 +1,14 @@
 {
   "name": "tirur-connect-backend",
   "version": "1.0.0",
-  "description": "Tirur Connect backend API with auth and MongoDB",
+  "description": "Tirur Chamber of Commerce backend API with auth and MongoDB",
   "main": "server.js",
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
-    "create-admin": "node scripts/createAdmin.js"
+    "create-admin": "node scripts/createAdmin.js",
+    "seed-ads": "node scripts/seedAds.js",
+    "seed-hero": "node scripts/seedHeroSlides.js"
   },
   "keywords": [
     "tirur",

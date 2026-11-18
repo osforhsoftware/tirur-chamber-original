@@ -34,7 +34,7 @@ export default function ResetPassword() {
       <div className="container" style={{ maxWidth: 460 }}>
         <form className="form-card" onSubmit={submit} noValidate>
           <h2 style={{ fontSize: 18 }}>Create a new password</h2>
-          <p className="text-soft">Choose a new password for your Tirur Connect account.</p>
+          <p className="text-soft">Choose a new password for your Tirur Chamber of Commerce account.</p>
           <div className="form-group"><label htmlFor="pw">New Password</label><div className="password-control"><input id="pw" type={showPassword ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" /><PasswordVisibilityToggle visible={showPassword} onToggle={() => setShowPassword((visible) => !visible)} /></div></div>
           <div className="form-group"><label htmlFor="pw2">Confirm Password</label><div className="password-control"><input id="pw2" type={showConfirmPassword ? 'text' : 'password'} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" /><PasswordVisibilityToggle visible={showConfirmPassword} onToggle={() => setShowConfirmPassword((visible) => !visible)} /></div></div>
           {msg.text && <p className="text-soft" role="alert" style={{ color: msg.type === 'error' ? '#b42318' : 'var(--brand)' }}>{msg.text}</p>}

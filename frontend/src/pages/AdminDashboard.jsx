@@ -137,7 +137,7 @@ const newAdDraft = () => {
     title: '', adTitle: '', subtitle: '', description: '', content: '', category: 'Other', badge: 'LIVE',
     placement: 'sidebar-left', side: 'left', imageUrl: '', image_url: '', image_source: 'upload',
     imageMethod: 'upload', imageLinkReady: false, copy_linked_image: true,
-    link: '', order: 0, sideOrder: '', status: 'draft', enabled: true,
+    link: '', order: 0, sideOrder: '', cardSize: 'large', status: 'draft', enabled: true,
     startAt: localDateTime(start), endAt: localDateTime(end),
   };
 };
@@ -1401,6 +1401,7 @@ export default function AdminDashboard() {
                   <div className="admin-field-row">
                     <label>Side<select value={adDraft.side} onChange={(event) => setAdDraft({ ...adDraft, side: event.target.value })}><option value="left">Left</option><option value="right">Right</option><option value="directory">Directory only</option><option value="homepage">Homepage (not shown in side slots)</option></select></label>
                     <label>Position (1-3)<select value={adDraft.sideOrder} onChange={(event) => setAdDraft({ ...adDraft, sideOrder: event.target.value })}><option value="">After positioned ads</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+                    <label>Card Size<select value={adDraft.cardSize || 'large'} onChange={(event) => setAdDraft({ ...adDraft, cardSize: event.target.value })}><option value="large">Large (Tall Banner)</option><option value="medium">Medium (Standard)</option><option value="compact">Compact (Small)</option></select></label>
                   </div>
                   <div className="admin-field-row"><label>Start<input required type="datetime-local" value={adDraft.startAt} onChange={(event) => setAdDraft({ ...adDraft, startAt: event.target.value })} /></label><label>End<input required type="datetime-local" value={adDraft.endAt} onChange={(event) => setAdDraft({ ...adDraft, endAt: event.target.value })} /></label></div>
                   <label className="admin-checkbox"><input type="checkbox" checked={adDraft.enabled} onChange={(event) => setAdDraft({ ...adDraft, enabled: event.target.checked })} /> Enabled</label>
@@ -1409,13 +1410,14 @@ export default function AdminDashboard() {
                 <section className="admin-section">
                   <h2>Advertisements</h2>
                   {missingApprovedAdSides.length > 0 && <div className="alert alert-warning" role="status">No approved {missingApprovedAdSides.map((side) => side === 'left' ? 'Left' : 'Right').join(' or ')} ad exists. Side ad slots remain available for advertisers.</div>}
-                  <Table headings={['Creative', 'Side', 'Status', 'Dates', 'Actions']}>
+                  <Table headings={['Creative', 'Side', 'Size', 'Status', 'Dates', 'Actions']}>
                   {data.ads.map((item) => {
                     const [statusLabel, statusClass] = adminAdStatus(item);
                     return (
                       <tr key={item._id}>
                         <td>{(item.imageUrl || item.image_url) && <img className="ad-manager-preview" src={mediaUrl(item.imageUrl || item.image_url)} alt={item.title || 'Ad creative'} referrerPolicy={item.image_url || /^https:\/\//i.test(item.imageUrl || '') ? 'no-referrer' : undefined} />}<strong>{item.title}</strong></td>
                         <td>{normalizedAdSide(item) === 'left' ? 'Left' : normalizedAdSide(item) === 'right' ? 'Right' : normalizedAdSide(item) === 'homepage' ? 'Homepage' : 'Directory'}</td>
+                        <td><span className="nav-badge" style={{ textTransform: 'capitalize' }}>{item.cardSize || 'Large'}</span></td>
                         <td><span className={`ad-status-badge ad-status-${statusClass}`}>{statusLabel}</span></td>
                         <td>{item.startAt ? new Date(item.startAt).toLocaleDateString() : '—'} – {item.endAt ? new Date(item.endAt).toLocaleDateString() : '—'}</td>
                         <td className="admin-actions">
@@ -1434,6 +1436,7 @@ export default function AdminDashboard() {
                               adTitle: item.adTitle || '',
                               description: item.description || '',
                               sideOrder: item.sideOrder == null ? '' : String(item.sideOrder),
+                              cardSize: item.cardSize || 'large',
                               startAt: localDateTime(item.startAt),
                               endAt: localDateTime(item.endAt),
                             });
@@ -1446,7 +1449,7 @@ export default function AdminDashboard() {
                       </tr>
                     );
                   })}
-                  {!data.ads.length && <EmptyRow columns={5}>No advertisements found.</EmptyRow>}
+                  {!data.ads.length && <EmptyRow columns={6}>No advertisements found.</EmptyRow>}
                 </Table></section>
               </div>
             )}

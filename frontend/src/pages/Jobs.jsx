@@ -322,7 +322,7 @@ function PostJobModal({ onClose, onSuccess, isChamberMember }) {
           <div className="form-group">
             <label htmlFor="post-method">Application Method</label>
             <select id="post-method" name="applicationMethod" className="form-control" value={form.applicationMethod} onChange={handleChange}>
-              <option value="tirur_connect">Apply via Tirur Connect (CVs submitted on platform)</option>
+              <option value="tirur_connect">Apply via Tirur Chamber of Commerce (CVs submitted on platform)</option>
               <option value="external">External Link / Website</option>
             </select>
           </div>
@@ -446,7 +446,7 @@ export default function Jobs() {
 
       {isLoggedIn && isJobSeeker && (
         <div className="jobs-cv-callout">
-          <div><strong>Ready to apply?</strong><span>Upload your CV once and use it for Tirur Connect applications.</span></div>
+          <div><strong>Ready to apply?</strong><span>Upload your CV once and use it for Tirur Chamber of Commerce applications.</span></div>
           <Link to="/job-seeker" className="btn btn-outline btn-sm">Upload CV</Link>
         </div>
       )}

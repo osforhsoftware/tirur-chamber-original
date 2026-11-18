@@ -50,6 +50,12 @@ const adSchema = new mongoose.Schema(
       default: null,
     },
 
+    cardSize: {
+      type: String,
+      enum: ['compact', 'medium', 'large'],
+      default: 'large',
+    },
+
     imageUrl: { type: String, trim: true },
     image_source: { type: String, enum: ['upload', 'url'], default: 'upload' },
     image_url: { type: String, trim: true, default: '' },

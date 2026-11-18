@@ -59,9 +59,9 @@ function HeroSlider({ slides }) {
   if (!slideCount) {
  
     return (
-      <section className="home-hero-slider home-hero-fallback" aria-label="Tirur Connect">
+      <section className="home-hero-slider home-hero-fallback" aria-label="Tirur Chamber of Commerce">
         <div className="home-hero-caption">
-          <h1>Welcome to Tirur Connect</h1>
+          <h1>Welcome to Tirur Chamber of Commerce</h1>
           <p>Your local hub for businesses, jobs, news, and community updates in Tirur, Kerala.</p>
         </div>
       </section>
@@ -105,7 +105,7 @@ function HeroSlider({ slides }) {
               {slide.wideImage && <source media="(min-width: 1921px)" srcSet={mediaUrl(slide.wideImage)} />}
               <img
                 src={mediaUrl(slide.desktopImage)}
-                alt={slide.altText || slide.title || 'Tirur Connect featured banner'}
+                alt={slide.altText || slide.title || 'Tirur Chamber of Commerce featured banner'}
                 loading={index === 0 ? 'eager' : 'lazy'}
                 fetchPriority={index === 0 ? 'high' : 'auto'}
                 referrerPolicy={slide.image_source === 'url' || slide.image_url || slide.mobile_image_source === 'url' || slide.mobile_image_url || slide.wide_image_source === 'url' || slide.wide_image_url || /^https:\/\//i.test(slide.desktopImage || '') ? 'no-referrer' : undefined}
@@ -172,16 +172,17 @@ export function HeroSearch({ onSearch, onCategoryChange }) {
 function SideAdCard({ ad }) {
   const [imageFailed, setImageFailed] = useState(false);
   if (!ad.imageUrl || imageFailed) return null;
+  const sizeClass = ad.cardSize === 'compact' ? 'sponsor-card--compact' : ad.cardSize === 'medium' ? 'sponsor-card--medium' : 'sponsor-card--large';
   return (
     <a
-      className="side-ad-card"
+      className={`sponsor-card side-ad-card ${sizeClass}`}
       href={ad.link}
       target="_blank"
       rel="noopener noreferrer sponsored"
       aria-label={ad.adTitle || ad.title || 'Sponsored advertisement'}
     >
       <img
-        className="side-ad-image"
+        className="sponsor-image side-ad-image"
         src={mediaUrl(ad.imageUrl)}
         alt={ad.title || ad.adTitle || 'Sponsored advertisement'}
         loading="lazy"
@@ -197,9 +198,9 @@ function SideAdCard({ ad }) {
         }}
       />
       {(ad.adTitle || ad.description) && (
-        <span className="side-ad-copy">
-          {ad.adTitle && <strong className="side-ad-title">{ad.adTitle}</strong>}
-          {ad.description && <span className="side-ad-description">{ad.description}</span>}
+        <span className="sponsor-copy side-ad-copy">
+          {ad.adTitle && <strong className="sponsor-title side-ad-title">{ad.adTitle}</strong>}
+          {ad.description && <span className="sponsor-description side-ad-description">{ad.description}</span>}
         </span>
       )}
     </a>
@@ -212,9 +213,10 @@ function SideAdSlot({ ads, side }) {
 
   useEffect(() => {
     const stack = stackRef.current;
-    const column = stack?.closest('.side-ad-column');
+    const column = stack?.closest('.sponsor-column, .side-ad-column');
     if (!stack || !column) return undefined;
     const updateStickyState = () => {
+      column.classList.toggle('sponsor-column--tall', stack.scrollHeight > Math.max(0, window.innerHeight - 90));
       column.classList.toggle('side-ad-column--tall', stack.scrollHeight > Math.max(0, window.innerHeight - 90));
     };
     const observer = new ResizeObserver(updateStickyState);
@@ -224,6 +226,7 @@ function SideAdSlot({ ads, side }) {
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', updateStickyState);
+      column.classList.remove('sponsor-column--tall');
       column.classList.remove('side-ad-column--tall');
     };
   }, [visibleAds.length]);
@@ -231,9 +234,9 @@ function SideAdSlot({ ads, side }) {
   if (!visibleAds.length) return null;
 
   return (
-    <div ref={stackRef} className={`home-side-ad home-side-ad-${side} side-ad-stack`}>
-      <span className="home-sponsored-label side-ad-sponsored">Sponsored</span>
-      <div className="side-ad-cards">
+    <div ref={stackRef} className={`home-sponsor-sidebar home-side-ad home-side-ad-${side} sponsor-stack side-ad-stack`}>
+      <span className="home-sponsored-label sponsor-sponsored side-ad-sponsored">Sponsored</span>
+      <div className="sponsor-cards side-ad-cards">
         {visibleAds.map((ad) => <SideAdCard key={ad._id} ad={ad} />)}
       </div>
     </div>
@@ -421,7 +424,7 @@ export default function Home() {
       {featureLoadError && <p className="homepage-feature-error" role="alert">{featureLoadError}</p>}
       <div className="homepage-container">
 
-        <aside className="ad-sidebar left-sidebar side-ad-column" aria-label="Left side advertisements">
+        <aside className="sponsor-sidebar sponsor-sidebar-left sponsor-column left-sidebar" aria-label="Left side advertisements">
           {!loading && <SideAdSlot ads={leftAds} side="left" />}
         </aside>
 
@@ -478,7 +481,7 @@ export default function Home() {
 
           {/* {heroSlides.length > 0 && (
             <section className={`home-featured-section${heroSlides.length === 1 ? ' home-featured-section--single' : ''}`}>
-              <h2 className="home-featured-title">Featured on Tirur Connect</h2>
+              <h2 className="home-featured-title">Featured on Tirur Chamber of Commerce</h2>
               <div className="home-featured-slider">
                 <HeroSlider slides={heroSlides} />
               </div>
@@ -556,14 +559,14 @@ export default function Home() {
           {/* Business listing and chamber membership options */}
           <section className="section chamber-listing-section" aria-labelledby="chamber-cta">
             <h2 id="chamber-cta" className="chamber-listing-heading">
-              Get Listed on Tirur Connect
+              Get Listed on Tirur Chamber of Commerce
             </h2>
             <div className="chamber-listing-grid">
               <article className="chamber-listing-card">
                 <span className="chamber-listing-badge">FREE</span>
                 <h3>📋 List Your Business / Number</h3>
                 <p>
-                  നിങ്ങളുടെ കടയും സേവനങ്ങളും തിരൂർ കണക്ടിൽ ലിസ്റ്റ് ചെയ്യൂ. Quick form, reviewed by an
+                  നിങ്ങളുടെ കടയും സേവനങ്ങളും തിരൂർ ചേംബർ ഓഫ് കൊമേഴ്സിൽ ലിസ്റ്റ് ചെയ്യൂ. Quick form, reviewed by an
                   admin, then published to the public directory. No payment needed.
                 </p>
                 <Link to="/list-business" className="chamber-listing-button chamber-listing-button--free">
@@ -590,7 +593,7 @@ export default function Home() {
         </div>
       </main>
 
-        <aside className="ad-sidebar right-sidebar side-ad-column" aria-label="Right side advertisements">
+        <aside className="sponsor-sidebar sponsor-sidebar-right sponsor-column right-sidebar" aria-label="Right side advertisements">
           {!loading && <SideAdSlot ads={rightAds} side="right" />}
         </aside>
       </div>

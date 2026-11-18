@@ -10,10 +10,9 @@ export default function Footer() {
         <div className="footer-grid">
           <div className="footer-brand">
             <div className="brand" style={{ marginBottom: 10 }}>
-              <img src={tirurLogo} alt="Tirur Connect logo" width={36} height={36} className="brand-logo" />
+              <img src={tirurLogo} alt="Tirur Chamber of Commerce logo" width={36} height={36} className="brand-logo" />
               <span className="brand-text" style={{ color: '#fff' }}>
-                Tirur Connect
-                <small style={{ color: 'rgba(255,255,255,0.65)' }}>Community · Directory · Chamber</small>
+                Tirur Chamber of Commerce
               </span>
             </div>
             <p>

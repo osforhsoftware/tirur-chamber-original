@@ -82,7 +82,7 @@ app.use((req, res, next) => {
 
 // Root / Health check routes
 app.get('/', (req, res) => {
-  res.json({ message: 'Tirur Connect API is running' });
+  res.json({ message: 'Tirur Chamber of Commerce API is running' });
 });
 
 app.get('/health', (req, res) => {

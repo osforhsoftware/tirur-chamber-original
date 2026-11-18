@@ -109,14 +109,14 @@ export default function Login() {
             </div>
           </div>
           <div className="auth-content">
-            <Link className="auth-brand" to="/" aria-label="Tirur Connect home">
+            <Link className="auth-brand" to="/" aria-label="Tirur Chamber of Commerce home">
               <img src={tirurLogo} alt="" />
-              <span>Tirur Connect</span>
+              <span>Tirur Chamber of Commerce</span>
             </Link>
           {mode === 'login' && (
             <form className="auth-form" onSubmit={submitLogin} noValidate>
               <h1 className="auth-title">Welcome back</h1>
-              <p className="auth-description">Sign in to your Tirur Connect account.</p>
+              <p className="auth-description">Sign in to your Tirur Chamber of Commerce account.</p>
               <div className="form-group">
                 <label htmlFor="identifier">Username or Email</label>
                 <input className="form-control" id="identifier" value={form.identifier} onChange={set('identifier')} autoComplete="username" placeholder="Enter your username or email" required />
@@ -136,7 +136,7 @@ export default function Login() {
                 <button type="button" className="auth-link" onClick={() => switchMode('forgot')}>Forgot password?</button>
               </p>
               <p className="auth-register-prompt">
-                New to Tirur Connect?<br />
+                New to Tirur Chamber of Commerce?<br />
                 <button type="button" className="auth-link" onClick={() => switchMode('register', 'shop_owner')}>Create a Shop Owner account</button>
                 <span className="auth-or"> or </span>
                 <button type="button" className="auth-link" onClick={() => switchMode('register', 'job_seeker')}>Job Seeker account</button>.

@@ -34,17 +34,16 @@ export default function Header() {
       <header className="site-header" role="banner">
         <div className="container">
           {/* Brand */}
-          <Link to="/" className="brand" aria-label="Tirur Connect — Home">
+          <Link to="/" className="brand" aria-label="Tirur Chamber of Commerce — Home">
             <img
               src={tirurLogo}
-              alt="Tirur Connect logo"
+              alt="Tirur Chamber of Commerce logo"
               width={36}
               height={36}
               className="brand-logo"
             />
             <span className="brand-text">
-              Tirur Connect
-              <small>Community · Directory · Chamber</small>
+              Tirur Chamber of Commerce
             </span>
           </Link>
 
@@ -116,7 +115,7 @@ export default function Header() {
           <div className="mobile-panel-header">
             <Link to="/" className="brand" onClick={() => setMenu(false)}>
               <img src={tirurLogo} alt="" width={28} height={28} className="brand-logo" />
-              <span className="brand-text" style={{ fontSize: 14 }}>Tirur Connect</span>
+              <span className="brand-text" style={{ fontSize: 14 }}>Tirur Chamber of Commerce</span>
             </Link>
             <button
               className="mobile-panel-close"

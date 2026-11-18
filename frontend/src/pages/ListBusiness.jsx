@@ -74,7 +74,7 @@ export default function ListBusiness() {
       <div style={{ fontSize: 44, marginBottom: 14 }}>🏪</div>
       <h2 style={{ fontSize: 20, fontWeight: 800, color: 'var(--brand-dark)', marginBottom: 10 }}>List Your Business for Free</h2>
       <p style={{ color: 'var(--ink-soft)', fontSize: 14, marginBottom: 20 }}>
-        Create a free account to add your business to the Tirur Connect directory and reach local customers.
+        Create a free account to add your business to the Tirur Chamber of Commerce directory and reach local customers.
       </p>
       <Link to="/login?role=shop_owner" className="btn btn-primary btn-lg">Create Free Account</Link>
     </div>
