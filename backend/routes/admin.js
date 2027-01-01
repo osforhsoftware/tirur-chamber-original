@@ -57,6 +57,7 @@ router.patch('/users/:id/role', asyncHandler(controller.updateUserRole));
 router.delete('/users/:id', asyncHandler(controller.deleteUser));
 
 router.get('/businesses', requireAnyAdminSection('businesses', 'businessApprovals'), asyncHandler(controller.getBusinesses));
+router.post('/businesses', requireAnyAdminSection('businesses', 'businessApprovals'), asyncHandler(controller.createBusiness));
 router.get('/businesses/:id', requireAnyAdminSection('businesses', 'businessApprovals'), asyncHandler(controller.getBusiness));
 router.patch('/businesses/:id/status', requireAdminSection('businessApprovals'), asyncHandler(controller.updateBusinessStatus));
 router.delete('/businesses/:id', requireAdminSection('businesses'), asyncHandler(controller.deleteBusiness));

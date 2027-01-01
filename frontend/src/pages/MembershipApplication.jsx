@@ -23,10 +23,11 @@ async function loadRazorpay() {
 
 export default function MembershipApplication() {
   const toast = useToast();
-  const { isLoggedIn, isShopOwner } = useAuth();
+  const { isLoggedIn, isShopOwner, isChamberMember } = useAuth();
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [business, setBusiness] = useState(null);
+  const [businesses, setBusinesses] = useState([]);
+  const [selectedShopId, setSelectedShopId] = useState('');
   const [membership, setMembership] = useState(null);
   const [plan, setPlan] = useState(PLANS[0].value);
   const [error, setError] = useState('');
@@ -37,16 +38,22 @@ export default function MembershipApplication() {
       return;
     }
     let active = true;
-    Promise.all([apiRequest('/shop-owner/business'), apiRequest('/shop-owner/membership')])
+    Promise.all([apiRequest('/shop-owner/businesses'), apiRequest('/shop-owner/membership')])
       .then(([businessResult, membershipResult]) => {
         if (!active) return;
-        setBusiness(businessResult.business || null);
+        const list = Array.isArray(businessResult.businesses)
+          ? businessResult.businesses
+          : (businessResult.business ? [businessResult.business] : []);
+        setBusinesses(list);
+        if (list.length > 0) setSelectedShopId(list[0]._id);
         setMembership(membershipResult.membership || null);
       })
       .catch((requestError) => { if (active) setError(requestError.message || 'Unable to load membership information.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [isLoggedIn, isShopOwner]);
+
+  const business = businesses.find((item) => item._id === selectedShopId) || businesses[0] || null;
 
   async function submitApplication(event) {
     event.preventDefault();
@@ -80,7 +87,11 @@ export default function MembershipApplication() {
 
       const result = await apiRequest('/shop-owner/membership', {
         method: 'POST',
-        body: JSON.stringify({ plan, paymentOrderId: orderResult.order.id }),
+        body: JSON.stringify({
+          plan,
+          paymentOrderId: orderResult.order.id,
+          businessId: business?._id,
+        }),
       });
       setMembership(result.membership);
       toast('Membership application submitted for review.', 'success');
@@ -94,6 +105,10 @@ export default function MembershipApplication() {
 
   if (!isLoggedIn) {
     return <section className="section"><div className="container membership-page"><div className="membership-panel"><h1>Chamber Membership</h1><p className="text-soft">Sign in with a Shop Owner account to apply for paid Chamber membership.</p><Link to="/login?register=shop_owner" className="btn btn-primary">Sign in or create an account</Link></div></div></section>;
+  }
+
+  if (isChamberMember) {
+    return <section className="section"><div className="container membership-page"><div className="membership-panel"><h1>Chamber Membership</h1><p className="text-soft">Your account already has active Chamber Member access.</p><Link to="/chamber-member" className="btn btn-primary">Open Chamber Member Dashboard</Link></div></div></section>;
   }
 
   if (!isShopOwner) {
@@ -110,7 +125,23 @@ export default function MembershipApplication() {
       </div> : <div className="membership-layout">
         <form className="membership-panel membership-form" onSubmit={submitApplication}>
           <h2>New membership application</h2>
-          <p className="text-soft">Business information is taken from your saved profile.</p>
+          <p className="text-soft">
+            {businesses.length > 1
+              ? 'Select which of your shops to register for Chamber Membership.'
+              : 'Business information is taken from your saved shop profile.'}
+          </p>
+          {businesses.length > 1 && (
+            <label>
+              Select shop
+              <select value={business?._id || ''} onChange={(event) => setSelectedShopId(event.target.value)}>
+                {businesses.map((shop) => (
+                  <option key={shop._id} value={shop._id}>
+                    {shop.name} — {shop.category}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <dl className="chamber-details">
             {[
               ['Business', business.name], ['Owner', business.ownerName], ['Email', business.email],

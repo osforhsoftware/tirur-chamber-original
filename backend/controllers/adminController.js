@@ -20,6 +20,7 @@ const CommunityUpdate = require('../models/CommunityUpdate');
 const AdminActivity = require('../models/AdminActivity');
 const { issueMembershipNumber, ensureMembershipQr: provisionMembershipQr, expireElapsedMemberships, buildPublicUrl } = require('../services/chamberMembership');
 const { ADMIN_SECTION_KEYS, DEFAULT_ADMIN_PERMISSIONS } = require('../middleware/admin');
+const { validateAndPrepareBusiness } = require('./businessController');
 
 const USER_ROLES = ['shop_owner', 'job_seeker', 'chamber_member'];
 const USER_STATUSES = ['pending', 'active', 'suspended', 'rejected'];
@@ -38,6 +39,7 @@ const safeUser = (user) => ({
   email: user.email,
   phone: user.phone,
   role: user.role,
+  zone: user.zone || '',
   status: user.status,
   isActive: user.isActive !== false,
   createdAt: user.createdAt,
@@ -45,6 +47,38 @@ const safeUser = (user) => ({
 });
 
 const safeAdmin = (user) => ({ ...safeUser(user), permissions: user.permissions || DEFAULT_ADMIN_PERMISSIONS });
+
+const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const buildZoneClause = (zoneValue) => {
+  const cleaned = String(zoneValue || '').trim();
+  if (!cleaned) return null;
+  const regex = new RegExp(`^${escapeRegex(cleaned)}$`, 'i');
+  return {
+    $or: [
+      { zone: regex },
+      { $and: [{ $or: [{ zone: { $exists: false } }, { zone: '' }] }, { location: regex }] },
+    ],
+  };
+};
+
+const getAdminZoneClause = (user) => {
+  if (!user || user.role !== 'admin') return null;
+  return buildZoneClause(user.zone);
+};
+
+const assertBusinessInAdminZone = (user, business) => {
+  if (!user || user.role !== 'admin' || !String(user.zone || '').trim()) return;
+  const adminZone = String(user.zone).trim().toLowerCase();
+  const bizZone = String(business?.zone || '').trim().toLowerCase();
+  const bizLocation = String(business?.location || '').trim().toLowerCase();
+  const matches = bizZone ? bizZone === adminZone : bizLocation === adminZone;
+  if (!matches) {
+    const error = new Error(`This business is outside your assigned zone (${user.zone}).`);
+    error.statusCode = 403;
+    throw error;
+  }
+};
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
 const requireValidId = (id) => {
@@ -150,7 +184,7 @@ const getAdminAccounts = async (req, res) => {
   const { page, limit, skip } = getPagination(req.query);
   const filter = { role: 'admin' };
   const [admins, total] = await Promise.all([
-    User.find(filter).select('_id name email phone role status isActive permissions createdAt updatedAt').sort({ createdAt: -1 }).skip(skip).limit(limit),
+    User.find(filter).select('_id name email phone role zone status isActive permissions createdAt updatedAt').sort({ createdAt: -1 }).skip(skip).limit(limit),
     User.countDocuments(filter),
   ]);
 
@@ -167,7 +201,7 @@ const getAdminAccounts = async (req, res) => {
 };
 
 const createAdmin = async (req, res) => {
-  const { name, email, phone, password, status = 'active', permissions = {} } = req.body || {};
+  const { name, email, phone, password, status = 'active', permissions = {}, zone = '' } = req.body || {};
   if ([name, email, phone].some((value) => typeof value !== 'string' || !value.trim()) || typeof password !== 'string' || !password) {
     return res.status(400).json({ message: 'Name, email, phone, and temporary password are required.' });
   }
@@ -187,6 +221,7 @@ const createAdmin = async (req, res) => {
     phone: phone.trim(),
     passwordHash: await bcrypt.hash(password, 12),
     role: 'admin',
+    zone: typeof zone === 'string' ? zone.trim() : '',
     status,
     isActive: status === 'active',
     permissions: assignedPermissions,
@@ -225,6 +260,9 @@ const updateAdmin = async (req, res) => {
     if (await User.exists({ email, _id: { $ne: admin._id } })) return res.status(409).json({ message: 'A user with this email already exists.' });
     admin.email = email;
   }
+  if (req.body.zone !== undefined) {
+    admin.zone = String(req.body.zone || '').trim();
+  }
   await admin.save();
   res.json({ admin: safeAdmin(admin) });
 };
@@ -252,6 +290,9 @@ const resetAdminPassword = async (req, res) => {
   admin.passwordHash = await bcrypt.hash(password, 12);
   admin.passwordResetTokenHash = undefined;
   admin.passwordResetExpiresAt = undefined;
+  if (req.body.zone !== undefined) {
+    admin.zone = String(req.body.zone || '').trim();
+  }
   await admin.save();
   res.json({ message: 'Admin password reset successfully.' });
 };
@@ -264,6 +305,9 @@ const updateAdminStatus = async (req, res) => {
   await protectAdminAccount(admin, { status: req.body.status }, req.user.userId);
   admin.status = req.body.status;
   admin.isActive = req.body.status === 'active';
+  if (req.body.zone !== undefined) {
+    admin.zone = String(req.body.zone || '').trim();
+  }
   await admin.save();
   res.json({ admin: safeAdmin(admin) });
 };
@@ -469,12 +513,16 @@ const getDashboard = async (req, res) => {
         User.countDocuments({ role: { $nin: ['admin', 'super_admin'] }, status: 'pending' }),
         User.countDocuments({ role: { $nin: ['admin', 'super_admin'] }, status: 'active' }),
       ]) : null,
-      permissions.businesses || permissions.businessApprovals ? Promise.all([
-        Business.countDocuments(),
-        permissions.businessApprovals ? Business.countDocuments({ status: 'pending' }) : 0,
-        Business.countDocuments({ status: 'approved' }),
-        Business.countDocuments({ status: 'rejected' }),
-      ]) : null,
+      permissions.businesses || permissions.businessApprovals ? (() => {
+        const zoneClause = getAdminZoneClause(req.user);
+        const base = zoneClause || {};
+        return Promise.all([
+          Business.countDocuments(base),
+          permissions.businessApprovals ? Business.countDocuments(zoneClause ? { $and: [zoneClause, { status: 'pending' }] } : { status: 'pending' }) : 0,
+          Business.countDocuments(zoneClause ? { $and: [zoneClause, { status: 'approved' }] } : { status: 'approved' }),
+          Business.countDocuments(zoneClause ? { $and: [zoneClause, { status: 'rejected' }] } : { status: 'rejected' }),
+        ]);
+      })() : null,
       permissions.jobs || permissions.jobApprovals ? Promise.all([
         Job.countDocuments(),
         permissions.jobApprovals ? Job.countDocuments({ status: 'pending' }) : 0,
@@ -542,20 +590,72 @@ const listResource = async (Model, req, res, options = {}) => {
 };
 
 const getBusinesses = async (req, res) => listResource(Business, req, res, {
-  statuses: BUSINESS_STATUSES, searchFields: ['name', 'ownerName', 'category', 'phone', 'email'],
+  statuses: BUSINESS_STATUSES, searchFields: ['name', 'ownerName', 'category', 'phone', 'email', 'zone', 'location'],
   select: '+ownerPhone',
-  extraFilter: (request, filter) => { if (request.query.category) filter.category = request.query.category; },
+  extraFilter: (request, filter) => {
+    if (request.query.category) filter.category = request.query.category;
+    const zoneClause = getAdminZoneClause(request.user) || buildZoneClause(request.query.zone);
+    if (zoneClause) {
+      filter.$and = [...(filter.$and || []), zoneClause];
+    }
+  },
 });
-const getBusiness = async (req, res) => res.json({ business: await getOneOr404(Business, req.params.id, ['owner'], '+ownerPhone') });
+
+const createBusiness = async (req, res) => {
+  const isZoneAdmin = req.user.role === 'admin' && Boolean(String(req.user.zone || '').trim());
+  const assignedZone = isZoneAdmin ? String(req.user.zone).trim() : String(req.body?.zone || '').trim();
+  const payload = {
+    ...(req.body || {}),
+    zone: assignedZone,
+    location: String(req.body?.location || assignedZone || 'Tirur').trim(),
+  };
+
+  const prepared = await validateAndPrepareBusiness(payload, {
+    name: req.user.name || 'Admin',
+    phone: req.user.phone || '',
+  });
+
+  const canAutoApprove = req.user.role === 'super_admin' || req.user.permissions?.businessApprovals === true;
+  const requestedStatus = req.body?.status;
+  const status = canAutoApprove
+    ? (BUSINESS_STATUSES.includes(requestedStatus) ? requestedStatus : 'approved')
+    : 'pending';
+
+  const business = await Business.create({
+    ...prepared,
+    zone: assignedZone,
+    status,
+    owner: req.user.userId || req.user._id,
+  });
+
+  res.status(201).json({
+    message: status === 'approved' ? 'Shop added and published to directory.' : 'Shop added and submitted for approval.',
+    business,
+  });
+};
+
+const getBusiness = async (req, res) => {
+  const business = await getOneOr404(Business, req.params.id, ['owner'], '+ownerPhone');
+  assertBusinessInAdminZone(req.user, business);
+  res.json({ business });
+};
+
 const updateBusinessStatus = async (req, res) => {
   validateEnum(req.body.status, BUSINESS_STATUSES, 'status');
   const business = await getOneOr404(Business, req.params.id);
+  assertBusinessInAdminZone(req.user, business);
   business.status = req.body.status;
   business.rejectionReason = req.body.status === 'rejected' ? String(req.body.rejectionReason || '').trim() : '';
   await business.save();
   res.json({ business });
 };
-const deleteBusiness = async (req, res) => { const business = await getOneOr404(Business, req.params.id); await Business.deleteOne({ _id: business._id }); res.json({ message: 'Business deleted.' }); };
+
+const deleteBusiness = async (req, res) => {
+  const business = await getOneOr404(Business, req.params.id);
+  assertBusinessInAdminZone(req.user, business);
+  await Business.deleteOne({ _id: business._id });
+  res.json({ message: 'Business deleted.' });
+};
 
 const getChamberMembers = async (req, res) => {
   await expireElapsedMemberships();
@@ -1194,7 +1294,7 @@ module.exports = {
   getAdminActivity, getMyAdminActivity, getAdminWorkOverview, getReports, getSystemSettings,
   getUsers, getUser, updateUserStatus, updateUserRole, deleteUser,
   getDashboard,
-  getBusinesses, getBusiness, updateBusinessStatus, deleteBusiness,
+  getBusinesses, createBusiness, getBusiness, updateBusinessStatus, deleteBusiness,
   getChamberMembers, getChamberMember, updateChamberMemberStatus, approveChamberMember, rejectChamberMember, deleteChamberMember,
   getAllMembersQr, regenerateMemberQr, getQrCodes, getQrCode, updateQrCodeStatus,
   getJobs, getJob, updateJobStatus, deleteJob,

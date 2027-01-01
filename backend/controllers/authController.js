@@ -2,8 +2,11 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
+const Business = require('../models/Business');
 const { normalizeAdminPermissions } = require('../middleware/admin');
 const { logAdminActivity } = require('../services/adminActivity');
+const { validateAndPrepareBusiness, notifyAdminsOfNewBusiness } = require('./businessController');
+const { persistUploadedImage } = require('../services/linkedImage');
 
 const MIN_PASSWORD_LENGTH = 8;
 const hashResetToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
@@ -18,6 +21,8 @@ const safeUserResponse = (user) => ({
   permissions: normalizeAdminPermissions(user),
   status: user.status,
   isActive: user.isActive !== false,
+  zone: user.zone || '',
+  profileImage: user.profileImage || '',
   createdAt: user.createdAt,
   updatedAt: user.updatedAt,
 });
@@ -34,7 +39,7 @@ const signToken = (user) =>
 
 const registerUser = async (req, res) => {
   try {
-    const { name, email, phone, password, role } = req.body;
+    const { name, email, phone, password, role, business, profileImage } = req.body;
 
     if (!name || !email || !phone || !password) {
       return res.status(400).json({ message: 'Name, email, phone, and password are required.' });
@@ -57,23 +62,62 @@ const registerUser = async (req, res) => {
       return res.status(409).json({ message: 'A user with this email already exists.' });
     }
 
+    let preparedBusiness = null;
+    if (role === 'shop_owner' && business && typeof business === 'object') {
+      try {
+        preparedBusiness = await validateAndPrepareBusiness(business, { name: String(name).trim(), phone: String(phone).trim() });
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ message: err.message });
+      }
+    }
+
+    let persistedProfileImage = '';
+    if (profileImage !== undefined && profileImage !== null && String(profileImage).trim() !== '') {
+      try {
+        persistedProfileImage = await persistUploadedImage(profileImage, 'Profile image');
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ message: err.message });
+      }
+    }
+
     const passwordHash = await bcrypt.hash(password, 10);
 
     const newUser = await User.create({
-      name,
-      email: email.toLowerCase(),
-      phone,
+      name: String(name).trim(),
+      email: email.toLowerCase().trim(),
+      phone: String(phone).trim(),
       passwordHash,
       role,
       status: 'active',
+      profileImage: persistedProfileImage,
     });
+
+    let responseBusiness = null;
+    if (preparedBusiness) {
+      try {
+        const createdBusiness = await Business.create({
+          ...preparedBusiness,
+          owner: newUser._id,
+        });
+        await notifyAdminsOfNewBusiness(createdBusiness);
+        responseBusiness = createdBusiness.toObject();
+        delete responseBusiness.ownerPhone;
+      } catch (bizError) {
+        await User.deleteOne({ _id: newUser._id }).catch(() => {});
+        console.error('Register business creation error:', bizError.message);
+        return res.status(400).json({ message: bizError.message || 'Unable to save business details.' });
+      }
+    }
 
     const token = signToken(newUser);
 
     return res.status(201).json({
-      message: 'User registered successfully.',
+      message: responseBusiness
+        ? 'Account created and business listing submitted for admin approval.'
+        : 'User registered successfully.',
       token,
       user: safeUserResponse(newUser),
+      ...(responseBusiness ? { business: responseBusiness } : {}),
     });
   } catch (error) {
     console.error('Register error:', error.message);
@@ -213,11 +257,37 @@ const resetPassword = async (req, res) => {
   res.json({ message: 'Password reset successfully. You can now log in.' });
 };
 
+const updateProfileImage = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.userId);
+    if (!user) return res.status(404).json({ message: 'User not found.' });
+
+    const raw = req.body?.profileImage;
+    if (raw === '' || raw === null) {
+      user.profileImage = '';
+    } else if (typeof raw === 'string' && raw.trim()) {
+      user.profileImage = await persistUploadedImage(raw, 'Profile image');
+    } else {
+      return res.status(400).json({ message: 'Please provide a profile image or empty value to remove it.' });
+    }
+
+    await user.save();
+    return res.status(200).json({ message: 'Profile image updated.', user: safeUserResponse(user) });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    console.error('Update profile image error:', error.message);
+    return res.status(500).json({ message: 'Unable to update profile image.' });
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
   logoutUser,
   getCurrentUser,
+  updateProfileImage,
   changePassword,
   requestPasswordReset,
   resetPassword,

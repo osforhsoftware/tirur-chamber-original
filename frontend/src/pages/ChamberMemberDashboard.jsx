@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiRequest } from '../lib/api';
+import { apiRequest, auth } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/Toast.jsx';
 import MembershipIdCardModal from '../components/MembershipIdCardModal.jsx';
+import ProfileAvatarUpload from '../components/ProfileAvatarUpload.jsx';
 
 const TABS = [
   ['overview', '📊 Overview'],
@@ -42,7 +44,9 @@ function cvBlob(cv) {
 
 export default function ChamberMemberDashboard() {
   const toast = useToast();
+  const { user: authUser, updateUser } = useAuth();
   const [tab, setTab] = useState('overview');
+  const [profilePhotoSaving, setProfilePhotoSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [profile, setProfile] = useState(null);
@@ -173,7 +177,10 @@ export default function ChamberMemberDashboard() {
       <div className="container chamber-dashboard">
         <header className="chamber-dashboard-heading">
           <div><h1>Chamber Member Dashboard</h1><p className="text-soft">Membership, verified QR identity, and Chamber resources.</p></div>
-          <button type="button" className="btn btn-outline btn-sm" onClick={loadDashboard} disabled={loading}>↻ Refresh</button>
+          <div className="admin-actions">
+            <Link className="btn btn-primary btn-sm" to="/shop-owner">🏪 Shops &amp; Jobs</Link>
+            <button type="button" className="btn btn-outline btn-sm" onClick={loadDashboard} disabled={loading}>↻ Refresh</button>
+          </div>
         </header>
 
         <nav className="chamber-dashboard-tabs" aria-label="Chamber dashboard sections">
@@ -192,7 +199,7 @@ export default function ChamberMemberDashboard() {
                 <section className="chamber-panel chamber-overview-summary">
                   <h2>Membership overview</h2>
                   {membership ? <p><strong>{membership.businessName}</strong><br /><span className="text-soft">Owner: {membership.ownerName || profile?.name || '—'} · Valid until {dateLabel(membership.membershipExpiryDate)}</span></p> : <p className="text-soft">No Chamber membership record is available.</p>}
-                  <div className="admin-actions"><button type="button" className="btn btn-outline btn-sm" onClick={() => setTab('membership')}>View membership</button><button type="button" className="btn btn-outline btn-sm" onClick={() => setIdCardOpen(true)} disabled={!qr || membership?.status !== 'active'}>Open ID card</button></div>
+                  <div className="admin-actions"><button type="button" className="btn btn-outline btn-sm" onClick={() => setTab('membership')}>View membership</button><button type="button" className="btn btn-outline btn-sm" onClick={() => setIdCardOpen(true)} disabled={!qr || membership?.status !== 'active'}>Open ID card</button><Link className="btn btn-primary btn-sm" to="/shop-owner">Manage Shops &amp; Jobs</Link></div>
                 </section>
               </div>
             )}
@@ -213,16 +220,40 @@ export default function ChamberMemberDashboard() {
             )}
 
             {tab === 'profile' && (
-              <form className="chamber-panel chamber-form" onSubmit={updateMembership}>
-                <h2>Business profile</h2>
-                <div className="admin-field-row"><label>Business name<input name="businessName" defaultValue={membership?.businessName || ''} required /></label><label>Owner name<input name="ownerName" defaultValue={membership?.ownerName || ''} /></label></div>
-                <div className="admin-field-row"><label>Phone<input name="phone" defaultValue={membership?.phone || ''} /></label><label>Email<input name="email" type="email" defaultValue={membership?.email || ''} /></label></div>
-                <div className="admin-field-row"><label>Category<input name="category" defaultValue={membership?.category || ''} /></label><label>Website<input name="website" type="url" defaultValue={membership?.website || ''} /></label></div>
-                <label>Address<textarea name="address" defaultValue={membership?.address || ''} /></label>
-                <label>Description<textarea name="description" defaultValue={membership?.description || ''} /></label>
-                <label>Logo URL<input name="logo" type="url" defaultValue={membership?.logo || ''} /></label>
-                <button className="btn btn-primary" type="submit" disabled={saving}>Save business profile</button>
-              </form>
+              <div style={{ display: 'grid', gap: 18 }}>
+                <section className="chamber-panel chamber-form">
+                  <h2>Account Profile Photo</h2>
+                  <ProfileAvatarUpload
+                    value={authUser?.profileImage || ''}
+                    name={authUser?.name || membership?.ownerName || ''}
+                    disabled={profilePhotoSaving}
+                    label="Profile Photo"
+                    helperText="JPG, PNG, or WebP · Max 2 MB"
+                    onChange={async (nextImage) => {
+                      setProfilePhotoSaving(true);
+                      try {
+                        const res = await auth.updateProfileImage(nextImage);
+                        if (res.user) updateUser(res.user);
+                        toast(nextImage ? 'Profile photo updated.' : 'Profile photo removed.', 'success');
+                      } catch (err) {
+                        toast(err.message || 'Unable to update profile photo.', 'error');
+                      } finally {
+                        setProfilePhotoSaving(false);
+                      }
+                    }}
+                  />
+                </section>
+                <form className="chamber-panel chamber-form" onSubmit={updateMembership}>
+                  <h2>Business profile</h2>
+                  <div className="admin-field-row"><label>Business name<input name="businessName" defaultValue={membership?.businessName || ''} required /></label><label>Owner name<input name="ownerName" defaultValue={membership?.ownerName || ''} /></label></div>
+                  <div className="admin-field-row"><label>Phone<input name="phone" defaultValue={membership?.phone || ''} /></label><label>Email<input name="email" type="email" defaultValue={membership?.email || ''} /></label></div>
+                  <div className="admin-field-row"><label>Category<input name="category" defaultValue={membership?.category || ''} /></label><label>Website<input name="website" type="url" defaultValue={membership?.website || ''} /></label></div>
+                  <label>Address<textarea name="address" defaultValue={membership?.address || ''} /></label>
+                  <label>Description<textarea name="description" defaultValue={membership?.description || ''} /></label>
+                  <label>Logo URL<input name="logo" type="url" defaultValue={membership?.logo || ''} /></label>
+                  <button className="btn btn-primary" type="submit" disabled={saving}>Save business profile</button>
+                </form>
+              </div>
             )}
 
             {tab === 'qr' && (
