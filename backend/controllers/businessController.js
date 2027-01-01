@@ -2,9 +2,30 @@ const mongoose = require('mongoose');
 const Business = require('../models/Business');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
+const { persistUploadedImage, persistUploadedImages } = require('../services/linkedImage');
 
-const publicFields = 'name category description phone email address location ownerName hours open createdAt updatedAt';
+const publicFields = 'name businessName category description phone email address location zone coordinates mapUrl logo images website ownerName hours open createdAt updatedAt';
 const validStatuses = ['pending', 'approved', 'rejected', 'suspended'];
+const MAX_SHOPS_PER_OWNER = 20;
+
+const normalizeLocationMeta = (coordinates, mapUrl) => {
+  let resolvedCoordinates;
+  if (coordinates && typeof coordinates === 'object') {
+    const lat = Number(coordinates.lat);
+    const lng = Number(coordinates.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      resolvedCoordinates = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+    }
+  }
+  let resolvedMapUrl = typeof mapUrl === 'string' ? mapUrl.trim() : '';
+  if (resolvedMapUrl && !/^https:\/\/\S+$/i.test(resolvedMapUrl)) {
+    resolvedMapUrl = '';
+  }
+  if (!resolvedMapUrl && resolvedCoordinates) {
+    resolvedMapUrl = `https://www.google.com/maps?q=${resolvedCoordinates.lat},${resolvedCoordinates.lng}`;
+  }
+  return { coordinates: resolvedCoordinates, mapUrl: resolvedMapUrl || undefined };
+};
 
 const pagination = (query) => {
   const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
@@ -39,25 +60,66 @@ const getApprovedBusiness = async (req, res) => {
   res.json({ business });
 };
 
-const createBusiness = async (req, res) => {
-  const { name, ownerName, ownerPhone, category, description, phone, email, address, location, hours, open = true } = req.body;
-  if (!name || !ownerPhone || !category || !description || !phone || !address) return res.status(400).json({ message: 'Business name, owner phone, category, description, business phone, and address are required.' });
-  if (!/^[0-9+\s-]{10,15}$/.test(String(ownerPhone).trim())) return res.status(400).json({ message: 'Enter a valid owner phone number.' });
+const validateAndPrepareBusiness = async (payload = {}, fallbackOwner = {}) => {
+  const {
+    name, ownerName, ownerPhone, category, description, phone, email,
+    address, location, zone, coordinates, mapUrl, logo, images, website, hours, open = true,
+  } = payload;
+  const resolvedOwnerPhone = String(ownerPhone || fallbackOwner.phone || '').trim();
+  const resolvedName = String(name || '').trim();
+  const resolvedPhone = String(phone || '').trim();
+  const resolvedAddress = String(address || '').trim();
+  const resolvedDescription = String(description || '').trim();
 
-  const business = await Business.create({
-    name, ownerPhone: String(ownerPhone).trim(), category, description, phone, email, address, location, hours, open,
-    owner: req.user?.userId,
-    ownerName: ownerName?.trim() || req.user?.name,
+  if (!resolvedName || !resolvedOwnerPhone || !category || !resolvedDescription || !resolvedPhone || !resolvedAddress) {
+    const err = new Error('Business name, owner phone, category, description, business phone, and address are required.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!/^[0-9+\s-]{10,15}$/.test(resolvedOwnerPhone)) {
+    const err = new Error('Enter a valid owner phone number.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!/^[0-9+\s-]{10,15}$/.test(resolvedPhone)) {
+    const err = new Error('Enter a valid business phone number.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const persistedImages = await persistUploadedImages(images, { maxCount: 8, label: 'Shop image' });
+  const persistedLogo = logo ? await persistUploadedImage(logo, 'Business logo') : (persistedImages[0] || '');
+  const locationMeta = normalizeLocationMeta(coordinates, mapUrl);
+
+  return {
+    name: resolvedName,
+    businessName: resolvedName,
+    ownerPhone: resolvedOwnerPhone,
+    category,
+    description: resolvedDescription,
+    phone: resolvedPhone,
+    email,
+    address: resolvedAddress,
+    location,
+    zone: String(zone || '').trim(),
+    ...locationMeta,
+    logo: persistedLogo || undefined,
+    images: persistedImages,
+    website,
+    hours,
+    open,
+    ownerName: ownerName?.trim() || fallbackOwner.name,
     status: 'pending',
-  });
+  };
+};
 
-  // Notify all admins so they can review/manage the new listing
+const notifyAdminsOfNewBusiness = async (business) => {
   try {
     const admins = await User.find({ role: { $in: ['admin', 'super_admin'] } }).select('_id').lean();
     if (admins.length > 0) {
       const notifications = admins.map((admin) => ({
         type: 'new_business_listing',
-        message: `New business submission awaiting approval: "${name}" (${category}) — Phone: ${phone}.`,
+        message: `New business submission awaiting approval: "${business.name}" (${business.category}) — Phone: ${business.phone}.`,
         recipient: admin._id,
         entityType: 'Business',
         entityId: business._id,
@@ -68,6 +130,33 @@ const createBusiness = async (req, res) => {
     // Notification failure should not block the response
     console.error('Admin notification error:', notifyError.message);
   }
+};
+
+const createBusiness = async (req, res) => {
+  if (req.user?.userId) {
+    const existingCount = await Business.countDocuments({ owner: req.user.userId });
+    if (existingCount >= MAX_SHOPS_PER_OWNER) {
+      return res.status(409).json({
+        message: `Shop limit reached. You can add up to ${MAX_SHOPS_PER_OWNER} shops per account.`,
+        limit: MAX_SHOPS_PER_OWNER,
+        count: existingCount,
+      });
+    }
+  }
+
+  let prepared;
+  try {
+    prepared = await validateAndPrepareBusiness(req.body, { name: req.user?.name });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ message: err.message });
+  }
+
+  const business = await Business.create({
+    ...prepared,
+    owner: req.user?.userId,
+  });
+
+  await notifyAdminsOfNewBusiness(business);
 
   const responseBusiness = business.toObject();
   delete responseBusiness.ownerPhone;
@@ -84,8 +173,26 @@ const getOwnerBusiness = async (req, res) => {
 
 const updateOwnerBusiness = async (req, res) => {
   const business = await getOwnedBusiness(req);
-  const allowed = ['name', 'category', 'description', 'phone', 'email', 'address', 'hours', 'open'];
+  const allowed = ['name', 'category', 'description', 'phone', 'email', 'address', 'location', 'website', 'hours', 'open'];
   Object.keys(req.body).forEach((key) => { if (allowed.includes(key)) business[key] = req.body[key]; });
+  if (req.body.name) business.businessName = String(req.body.name).trim();
+  if (req.body.images !== undefined) {
+    business.images = await persistUploadedImages(req.body.images, { maxCount: 8, label: 'Shop image' });
+    if (!req.body.logo && business.images.length > 0) {
+      business.logo = business.images[0];
+    }
+  }
+  if (req.body.logo !== undefined) {
+    business.logo = req.body.logo ? await persistUploadedImage(req.body.logo, 'Business logo') : (business.images?.[0] || '');
+  }
+  if (req.body.coordinates !== undefined || req.body.mapUrl !== undefined) {
+    const locationMeta = normalizeLocationMeta(
+      req.body.coordinates !== undefined ? req.body.coordinates : business.coordinates,
+      req.body.mapUrl !== undefined ? req.body.mapUrl : business.mapUrl,
+    );
+    business.coordinates = locationMeta.coordinates;
+    business.mapUrl = locationMeta.mapUrl || '';
+  }
   business.status = 'pending';
   business.rejectionReason = '';
   await business.save();
@@ -118,4 +225,13 @@ const getOwnedBusiness = async (req) => {
   return business;
 };
 
-module.exports = { getApprovedBusinesses, getApprovedBusiness, createBusiness, getOwnerBusiness, updateOwnerBusiness, deleteOwnerBusiness };
+module.exports = {
+  getApprovedBusinesses,
+  getApprovedBusiness,
+  createBusiness,
+  getOwnerBusiness,
+  updateOwnerBusiness,
+  deleteOwnerBusiness,
+  validateAndPrepareBusiness,
+  notifyAdminsOfNewBusiness,
+};

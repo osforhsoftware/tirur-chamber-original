@@ -305,9 +305,9 @@ function BusinessCard({ biz }) {
       style={{ textDecoration: 'none', display: 'flex' }}
     >
       <div className="biz-logo" aria-hidden="true">
-        {biz.logo ? (
+        {(biz.logo || biz.images?.[0]) ? (
           <img
-            src={biz.logo}
+            src={mediaUrl(biz.logo || biz.images?.[0])}
             alt={biz.name}
             style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 12 }}
           />

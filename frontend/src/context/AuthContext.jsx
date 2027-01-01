@@ -53,6 +53,18 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
+  const updateUser = useCallback((partialUser) => {
+    if (!partialUser || typeof partialUser !== 'object') return;
+    setUser((prev) => {
+      const merged = { ...(prev || {}), ...partialUser };
+      const auth = getStoredAuth();
+      if (auth?.token) {
+        saveAuthSession(auth.token, merged);
+      }
+      return merged;
+    });
+  }, []);
+
   const refreshUser = useCallback(async () => {
     try {
       const data = await apiRequest('/auth/me');
@@ -109,7 +121,7 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider value={{
       user, token, loading,
-      login, logout, refreshUser,
+      login, logout, refreshUser, updateUser,
       isAdmin, isSuperAdmin, isShopOwner, isJobSeeker, isChamberMember, isLoggedIn,
       canAccessAdminSection,
       dashboardPath, roleLabel,

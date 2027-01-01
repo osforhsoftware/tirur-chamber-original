@@ -4,6 +4,7 @@ const Job = require('../models/Job');
 const JobApplication = require('../models/JobApplication');
 const SavedJob = require('../models/SavedJob');
 const Notification = require('../models/Notification');
+const { persistUploadedImage } = require('../services/linkedImage');
 
 const APPLICATION_STATUSES = ['submitted', 'eligible', 'not_eligible', 'shortlisted', 'rejected'];
 const JOB_STATUSES = ['pending', 'published', 'rejected', 'closed'];
@@ -26,6 +27,7 @@ const serializeUser = (user) => ({
   name: user.name,
   email: user.email,
   phone: user.phone,
+  profileImage: user.profileImage || '',
   location: user.location,
   bio: user.bio,
   education: user.education,
@@ -42,25 +44,38 @@ const getProfile = async (req, res) => {
 };
 
 const updateProfile = async (req, res) => {
-  const allowed = ['name', 'email', 'phone', 'location', 'bio', 'dateOfBirth', 'education', 'experience', 'skills'];
+  const allowed = ['name', 'email', 'phone', 'location', 'bio', 'dateOfBirth', 'education', 'experience', 'skills', 'profileImage'];
   const updates = {};
 
   Object.keys(req.body).forEach((key) => {
     if (allowed.includes(key)) updates[key] = req.body[key];
   });
 
-  if (!updates.name && !updates.email && !updates.phone && !updates.location && !updates.bio && !updates.dateOfBirth && !updates.education && !updates.experience && !updates.skills) {
+  if (Object.keys(updates).length === 0) {
     return res.status(400).json({ message: 'No valid profile fields were provided.' });
   }
 
   const user = await User.findById(req.currentUser._id);
-  Object.keys(updates).forEach((key) => {
+  for (const key of Object.keys(updates)) {
     if (key === 'skills') {
       user.skills = Array.isArray(updates.skills) ? updates.skills : String(updates.skills || '').split(',').map((item) => item.trim()).filter(Boolean);
-      return;
+      continue;
+    }
+    if (key === 'profileImage') {
+      const raw = updates.profileImage;
+      if (raw === '' || raw === null) {
+        user.profileImage = '';
+      } else {
+        try {
+          user.profileImage = await persistUploadedImage(raw, 'Profile image');
+        } catch (err) {
+          return res.status(err.statusCode || 400).json({ message: err.message });
+        }
+      }
+      continue;
     }
     user[key] = updates[key];
-  });
+  }
 
   await user.save();
   res.json({ user: serializeUser(user) });

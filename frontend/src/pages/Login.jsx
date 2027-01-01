@@ -1,7 +1,14 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { auth } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../components/Toast';
+import ProfileAvatarUpload from '../components/ProfileAvatarUpload';
+import BusinessFormFields, {
+  INITIAL_BUSINESS_FORM,
+  validateBusinessForm,
+  buildBusinessPayload,
+} from '../components/BusinessFormFields';
 import tirurLogo from '../img/images (10).jpg';
 
 const ROLE_PATH = {
@@ -36,8 +43,10 @@ export default function Login() {
   const { hash } = useLocation();
   const navigate = useNavigate();
   const { login } = useAuth();
+  const toast = useToast();
 
-  const preRole = ['shop_owner', 'job_seeker'].includes(params.get('register')) ? params.get('register') : null;
+  const rawRole = params.get('register') || params.get('role');
+  const preRole = ['shop_owner', 'job_seeker'].includes(rawRole) ? rawRole : null;
   const [mode, setMode] = useState(preRole ? 'register' : hash === '#forgot' ? 'forgot' : 'login');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -46,10 +55,51 @@ export default function Login() {
   const [form, setForm] = useState({
     identifier: '', password: '', name: '', email: '', phone: '', role: preRole || 'shop_owner',
   });
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const [profileImage, setProfileImage] = useState('');
+
+  // Shop details state for Shop Owner registration
+  const [bizForm, setBizForm] = useState({ ...INITIAL_BUSINESS_FORM });
+  const [bizErrors, setBizErrors] = useState({});
+  const [coordinates, setCoordinates] = useState(null);
+  const [shopImages, setShopImages] = useState([]);
+  const [uploadingImages, setUploadingImages] = useState(false);
+  const manualBizFields = useRef({ ownerName: false, ownerPhone: false });
+
+  useEffect(() => {
+    if (preRole) {
+      setMode('register');
+      setForm((f) => ({ ...f, role: preRole }));
+      setError('');
+      setNotice('');
+    } else if (hash === '#forgot') {
+      setMode('forgot');
+    }
+  }, [preRole, hash]);
+
+  const set = (key) => (e) => {
+    const val = e.target.value;
+    setForm((f) => ({ ...f, [key]: val }));
+    if (key === 'name' && !manualBizFields.current.ownerName) {
+      setBizForm((b) => ({ ...b, ownerName: val }));
+    }
+    if (key === 'phone' && !manualBizFields.current.ownerPhone) {
+      setBizForm((b) => ({ ...b, ownerPhone: val }));
+      setBizErrors((prev) => {
+        if (!prev.ownerPhone) return prev;
+        const next = { ...prev };
+        delete next.ownerPhone;
+        return next;
+      });
+    }
+  };
+
+  const handleBizFieldChange = (key) => {
+    if (key === 'ownerName') manualBizFields.current.ownerName = true;
+    if (key === 'ownerPhone') manualBizFields.current.ownerPhone = true;
+  };
 
   const switchMode = (next, role) => {
-    setMode(next); setError(''); setNotice('');
+    setMode(next); setError(''); setNotice(''); setBizErrors({});
     if (role) setForm((f) => ({ ...f, role }));
   };
 
@@ -79,10 +129,48 @@ export default function Login() {
   const submitRegister = (e) => {
     e.preventDefault();
     const { name, email, phone, password, role } = form;
-    if (!name.trim() || !email.trim() || !phone.trim() || !password) return setError('Please complete all fields.');
+    if (!name.trim() || !email.trim() || !phone.trim() || !password) {
+      return setError('Please complete all account fields.');
+    }
+    if (password.length < 8) {
+      return setError('Password must be at least 8 characters long.');
+    }
+
+    let businessPayload;
+    if (role === 'shop_owner') {
+      const effectiveBizForm = {
+        ...bizForm,
+        ownerName: bizForm.ownerName.trim() || name.trim(),
+        ownerPhone: bizForm.ownerPhone.trim() || phone.trim(),
+      };
+      const validationErrors = validateBusinessForm(effectiveBizForm);
+      setBizErrors(validationErrors);
+      if (Object.keys(validationErrors).length > 0) {
+        setError('Please complete all required shop details below.');
+        return;
+      }
+      businessPayload = buildBusinessPayload(effectiveBizForm, coordinates, shopImages);
+    }
+
     run(async () => {
-      const data = await auth.register({ name: name.trim(), email: email.trim(), phone: phone.trim(), password, role });
-      if (data.token && data.user?.role) return finishLogin(data);
+      const data = await auth.register({
+        name: name.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        password,
+        role,
+        ...(profileImage ? { profileImage } : {}),
+        ...(businessPayload ? { business: businessPayload } : {}),
+      });
+      if (data.token && data.user?.role) {
+        toast(
+          role === 'shop_owner'
+            ? (data.message || 'Account created and business listing submitted for admin approval.')
+            : 'Account created successfully.',
+          'success'
+        );
+        return finishLogin(data);
+      }
       switchMode('login');
       setNotice(data.message || 'Account created. Please log in.');
     });
@@ -97,17 +185,21 @@ export default function Login() {
     });
   };
 
+  const isShopOwnerRegister = mode === 'register' && form.role === 'shop_owner';
+
   return (
     <section className="section auth-section">
-      <div className="container auth-container">
-        <div className="auth-panel">
-          <div className="auth-visual" aria-hidden="true">
-            <img src="/images/images%20(10).jpg" alt="" />
-            <div className="auth-visual-copy">
-              <span>COMMUNITY · BUSINESS · OPPORTUNITY</span>
-              {/* <p>Local connections.<br />Shared growth.</p> */}
+      <div className={`container auth-container${isShopOwnerRegister ? ' is-wide' : ''}`}>
+        <div className={`auth-panel${isShopOwnerRegister ? ' is-wide' : ''}`}>
+          {!isShopOwnerRegister && (
+            <div className="auth-visual" aria-hidden="true">
+              <img src="/images/images%20(10).jpg" alt="" />
+              <div className="auth-visual-copy">
+                <span>COMMUNITY · BUSINESS · OPPORTUNITY</span>
+                {/* <p>Local connections.<br />Shared growth.</p> */}
+              </div>
             </div>
-          </div>
+          )}
           <div className="auth-content">
             <Link className="auth-brand" to="/" aria-label="Tirur Chamber of Commerce home">
               <img src={tirurLogo} alt="" />
@@ -145,12 +237,50 @@ export default function Login() {
           )}
 
           {mode === 'register' && (
-            <form className="auth-form" onSubmit={submitRegister} noValidate>
+            <form className={`auth-form${isShopOwnerRegister ? ' is-wide' : ''}`} onSubmit={submitRegister} noValidate>
               <h1 className="auth-title">Create your account</h1>
-              <div className="form-group"><label htmlFor="name">Full Name</label><input className="form-control" id="name" value={form.name} onChange={set('name')} autoComplete="name" required /></div>
-              <div className="form-group"><label htmlFor="email">Email</label><input className="form-control" id="email" type="email" value={form.email} onChange={set('email')} autoComplete="email" required /></div>
-              <div className="form-group"><label htmlFor="phone">Phone</label><input className="form-control" id="phone" type="tel" value={form.phone} onChange={set('phone')} autoComplete="tel" required /></div>
-              <div className="form-group"><label htmlFor="reg-password">Password</label><div className="password-control"><input className="form-control" id="reg-password" type={showPassword ? 'text' : 'password'} minLength={8} value={form.password} onChange={set('password')} autoComplete="new-password" required /><button type="button" className="password-toggle" onClick={() => setShowPassword((shown) => !shown)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}><PasswordVisibilityIcon visible={showPassword} /></button></div></div>
+              {isShopOwnerRegister && (
+                <p className="auth-description">
+                  Create your Shop Owner account and list your business for free in one step.
+                </p>
+              )}
+
+              <ProfileAvatarUpload
+                value={profileImage}
+                name={form.name}
+                onChange={setProfileImage}
+                disabled={busy}
+                label="Profile Photo"
+                helperText="Optional · JPG, PNG, or WebP (max 2 MB)"
+              />
+
+              <div className={isShopOwnerRegister ? 'biz-form-two-col' : undefined}>
+                <div className="form-group">
+                  <label htmlFor="name">Full Name <span style={{ color: 'var(--danger)' }}>*</span></label>
+                  <input className="form-control" id="name" value={form.name} onChange={set('name')} autoComplete="name" placeholder="Enter your full name" required />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="email">Email <span style={{ color: 'var(--danger)' }}>*</span></label>
+                  <input className="form-control" id="email" type="email" value={form.email} onChange={set('email')} autoComplete="email" placeholder="you@email.com" required />
+                </div>
+              </div>
+
+              <div className={isShopOwnerRegister ? 'biz-form-two-col' : undefined}>
+                <div className="form-group">
+                  <label htmlFor="phone">Phone <span style={{ color: 'var(--danger)' }}>*</span></label>
+                  <input className="form-control" id="phone" type="tel" value={form.phone} onChange={set('phone')} autoComplete="tel" placeholder="e.g. 9400000000" required />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="reg-password">Password <span style={{ color: 'var(--danger)' }}>*</span></label>
+                  <div className="password-control">
+                    <input className="form-control" id="reg-password" type={showPassword ? 'text' : 'password'} minLength={8} value={form.password} onChange={set('password')} autoComplete="new-password" placeholder="At least 8 characters" required />
+                    <button type="button" className="password-toggle" onClick={() => setShowPassword((shown) => !shown)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
+                      <PasswordVisibilityIcon visible={showPassword} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="form-group">
                 <label htmlFor="role">Account Type</label>
                 <select className="form-control" id="role" value={form.role} onChange={set('role')}>
@@ -158,8 +288,38 @@ export default function Login() {
                   <option value="job_seeker">Job Seeker</option>
                 </select>
               </div>
+
+              {isShopOwnerRegister && (
+                <div className="auth-shop-section">
+                  <BusinessFormFields
+                    form={bizForm}
+                    setForm={setBizForm}
+                    errors={bizErrors}
+                    setErrors={setBizErrors}
+                    coordinates={coordinates}
+                    setCoordinates={setCoordinates}
+                    shopImages={shopImages}
+                    setShopImages={setShopImages}
+                    uploadingImages={uploadingImages}
+                    setUploadingImages={setUploadingImages}
+                    autoDetectLocation={true}
+                    idPrefix="reg-biz"
+                    onFieldChange={handleBizFieldChange}
+                  />
+                </div>
+              )}
+
               <Feedback error={error} notice={notice} />
-              <button className="btn btn-primary btn-block auth-submit" disabled={busy}>{busy ? 'Creating account...' : 'Create Account'}</button>
+              <button className="btn btn-primary btn-block auth-submit" disabled={busy || uploadingImages}>
+                {busy
+                  ? (isShopOwnerRegister ? 'Creating account & listing...' : 'Creating account...')
+                  : (isShopOwnerRegister ? 'Create Account & Submit Business' : 'Create Account')}
+              </button>
+              {isShopOwnerRegister && (
+                <p style={{ fontSize: 12, color: 'var(--ink-soft)', textAlign: 'center', marginTop: 10 }}>
+                  Your free business listing will appear in the directory after admin approval.
+                </p>
+              )}
               <p className="auth-register-prompt">
                 Already registered? <button type="button" className="auth-link" onClick={() => switchMode('login')}>Sign in</button>
               </p>

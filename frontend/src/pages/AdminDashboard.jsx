@@ -2,8 +2,30 @@ import { useEffect, useRef, useState } from 'react';
 import { adminApi, apiRequest, mediaUrl } from '../lib/api';
 import { convertImageLink } from '../lib/imageLink.js';
 import { useToast } from '../components/Toast.jsx';
+import { useConfirm } from '../components/ConfirmDialog.jsx';
 import PasswordVisibilityToggle from '../components/PasswordVisibilityToggle.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import QrScannerModal from '../components/QrScannerModal.jsx';
+import BusinessFormFields, {
+  INITIAL_BUSINESS_FORM,
+  validateBusinessForm,
+  buildBusinessPayload,
+} from '../components/BusinessFormFields.jsx';
+
+const TIRUR_ZONES = [
+  'Tirur Town',
+  'Thazhepalam',
+  'BP Angadi',
+  'Pookkayil',
+  'Thalakkad',
+  'Chembra',
+  'Vettom',
+  'Purathur',
+  'Alathiyoor',
+  'Mangalam',
+  'Tanur Road',
+  'Chamravattom',
+];
 
 const PANELS = [
   ['overview', ' Overview'],
@@ -49,7 +71,7 @@ const ADMIN_PERMISSION_OPTIONS = [
 ];
 
 const newAdminDraft = () => ({
-  name: '', email: '', phone: '', password: '', confirmPassword: '', status: 'active',
+  name: '', email: '', phone: '', zone: '', password: '', confirmPassword: '', status: 'active',
   permissions: Object.fromEntries(ADMIN_PERMISSION_OPTIONS.map(([key]) => [key, key === 'dashboard'])),
 });
 
@@ -379,6 +401,7 @@ function cvBlob(cv) {
 
 export default function AdminDashboard() {
   const toast = useToast();
+  const confirm = useConfirm();
   const { user, canAccessAdminSection } = useAuth();
   const [panel, setPanel] = useState('overview');
   const [approvalStatus, setApprovalStatus] = useState('pending');
@@ -403,6 +426,18 @@ export default function AdminDashboard() {
   const [selectedAdminId, setSelectedAdminId] = useState('');
   const [activityFilters, setActivityFilters] = useState({ section: '', action: '', status: '', date: '' });
   const [viewingAdmin, setViewingAdmin] = useState(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [zoneFilter, setZoneFilter] = useState('');
+  const [addShopOpen, setAddShopOpen] = useState(false);
+  const [shopSaving, setShopSaving] = useState(false);
+  const [shopForm, setShopForm] = useState({ ...INITIAL_BUSINESS_FORM });
+  const [shopZone, setShopZone] = useState('');
+  const [shopStatus, setShopStatus] = useState('approved');
+  const [shopErrors, setShopErrors] = useState({});
+  const [shopCoords, setShopCoords] = useState(null);
+  const [shopImages, setShopImages] = useState([]);
+  const [uploadingShopImages, setUploadingShopImages] = useState(false);
+  const isZoneAdmin = user?.role === 'admin' && Boolean(String(user?.zone || '').trim());
 
   const adminSections = {
     overview: 'dashboard',
@@ -545,7 +580,58 @@ export default function AdminDashboard() {
     if (email === null) return;
     const phone = window.prompt('Admin phone:', admin.phone || '');
     if (phone === null) return;
-    runAction(() => adminApi.updateAdmin(admin._id, { name, email, phone }), 'Admin details updated.');
+    const zone = window.prompt('Assigned Zone / Area (leave blank for All Zones):', admin.zone || '');
+    if (zone === null) return;
+    runAction(() => adminApi.updateAdmin(admin._id, { name, email, phone, zone: zone.trim() }), 'Admin details updated.');
+  }
+
+  function applyZoneAdminPreset() {
+    setAdminDraft((current) => ({
+      ...current,
+      permissions: {
+        ...current.permissions,
+        dashboard: true,
+        businesses: true,
+        businessApprovals: true,
+        qrCodes: true,
+      },
+    }));
+  }
+
+  function openAddShopModal() {
+    setShopForm({ ...INITIAL_BUSINESS_FORM, location: isZoneAdmin ? user.zone : 'Tirur' });
+    setShopZone(isZoneAdmin ? user.zone : '');
+    setShopStatus(canAccessAdminSection('businessApprovals') ? 'approved' : 'pending');
+    setShopErrors({});
+    setShopCoords(null);
+    setShopImages([]);
+    setAddShopOpen(true);
+  }
+
+  async function submitAdminShop(event) {
+    event.preventDefault();
+    const validationErrors = validateBusinessForm(shopForm);
+    setShopErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) {
+      toast('Please complete all required shop details.', 'error');
+      return;
+    }
+    setShopSaving(true);
+    try {
+      const payload = buildBusinessPayload(shopForm, shopCoords, shopImages);
+      const res = await adminApi.createBiz({
+        ...payload,
+        zone: isZoneAdmin ? user.zone : shopZone.trim(),
+        status: shopStatus,
+      });
+      toast(res.message || 'Shop added successfully.', 'success');
+      setAddShopOpen(false);
+      await loadData();
+    } catch (error) {
+      toast(error.message || 'Unable to add shop.', 'error');
+    } finally {
+      setShopSaving(false);
+    }
   }
 
   async function runAction(action, message) {
@@ -568,15 +654,26 @@ export default function AdminDashboard() {
       return;
     }
 
+    const label = type === 'business' ? 'Business listing' : type === 'membership' ? 'Membership' : 'Job';
+    const isApprove = status === 'approved';
+    const ok = await confirm({
+      title: `${isApprove ? 'Approve' : 'Reject'} ${label}`,
+      message: isApprove
+        ? `Are you sure you want to approve this ${label.toLowerCase()}?`
+        : `Are you sure you want to reject this ${label.toLowerCase()}? Reason: "${rejectionReason}"`,
+      confirmText: isApprove ? 'Approve' : 'Reject',
+      tone: isApprove ? 'success' : 'danger',
+    });
+    if (!ok) return;
+
     const action = type === 'business'
       ? () => adminApi.updateBizStatus(item._id, status, rejectionReason)
       : type === 'membership'
-        ? () => status === 'approved'
+        ? () => isApprove
           ? adminApi.approveMember(item._id)
           : adminApi.rejectMember(item._id, rejectionReason)
-        : () => adminApi.updateJobStatus(item._id, status === 'approved' ? 'published' : 'rejected', rejectionReason);
-    const label = type === 'business' ? 'Business listing' : type === 'membership' ? 'Membership' : 'Job';
-    const succeeded = await runAction(action, `${label} ${status === 'approved' ? 'approved' : 'rejected'}.`);
+        : () => adminApi.updateJobStatus(item._id, isApprove ? 'published' : 'rejected', rejectionReason);
+    const succeeded = await runAction(action, `${label} ${isApprove ? 'approved' : 'rejected'}.`);
     if (succeeded) {
       setApprovalReasons((current) => {
         const next = { ...current };
@@ -825,10 +922,31 @@ export default function AdminDashboard() {
       <div className="container admin-react">
         <header className="admin-react-heading">
           <div>
-            <h1>{user?.role === 'super_admin' ? 'Super Admin Dashboard' : `Welcome, ${user?.name || 'Admin'}`}</h1>
-            <p className="text-soft">{user?.role === 'super_admin' ? 'Manage administrator access and monitor assigned work.' : 'My assigned work'}</p>
+            <h1>
+              {user?.role === 'super_admin' ? 'Super Admin Dashboard' : `Welcome, ${user?.name || 'Admin'}`}
+              {isZoneAdmin && <span className="zone-badge">Zone Admin · {user.zone}</span>}
+            </h1>
+            <p className="text-soft">
+              {user?.role === 'super_admin'
+                ? 'Manage administrator access, zones, and monitor assigned work.'
+                : isZoneAdmin
+                  ? `Managing shops and assigned sections for ${user.zone}`
+                  : 'My assigned work'}
+            </p>
           </div>
-          <button className="btn btn-outline btn-sm" type="button" onClick={loadData} disabled={loading}>↻ Refresh</button>
+          <div className="admin-header-tools">
+            {canAccessAdminSection('qrCodes') && (
+              <button className="btn btn-primary btn-sm" type="button" onClick={() => setQrScannerOpen(true)}>
+                📷 Scan QR
+              </button>
+            )}
+            {(canAccessAdminSection('businesses') || canAccessAdminSection('businessApprovals')) && (
+              <button className="btn btn-outline btn-sm" type="button" onClick={openAddShopModal}>
+                + Add Shop
+              </button>
+            )}
+            <button className="btn btn-outline btn-sm" type="button" onClick={loadData} disabled={loading}>↻ Refresh</button>
+          </div>
         </header>
 
         <nav className="admin-react-nav" aria-label="Admin dashboard sections">
@@ -852,11 +970,28 @@ export default function AdminDashboard() {
                     <label>Admin name<input required value={adminDraft.name} onChange={(event) => setAdminDraft({ ...adminDraft, name: event.target.value })} /></label>
                     <label>Email<input required type="email" value={adminDraft.email} onChange={(event) => setAdminDraft({ ...adminDraft, email: event.target.value })} /></label>
                     <label>Phone<input required value={adminDraft.phone} onChange={(event) => setAdminDraft({ ...adminDraft, phone: event.target.value })} /></label>
+                    <label>
+                      Zone / Area (optional — for Zone Admin)
+                      <input
+                        list="tirur-zones-datalist"
+                        value={adminDraft.zone}
+                        placeholder="Leave blank for All Zones (e.g. Tirur Town)"
+                        onChange={(event) => setAdminDraft({ ...adminDraft, zone: event.target.value })}
+                      />
+                    </label>
                     <label>Temporary password<div className="password-control"><input required type={showAdminPassword ? 'text' : 'password'} minLength="8" value={adminDraft.password} onChange={(event) => setAdminDraft({ ...adminDraft, password: event.target.value })} /><PasswordVisibilityToggle visible={showAdminPassword} onToggle={() => setShowAdminPassword((visible) => !visible)} /></div></label>
                     <label>Confirm password<div className="password-control"><input required type={showConfirmAdminPassword ? 'text' : 'password'} minLength="8" value={adminDraft.confirmPassword} onChange={(event) => setAdminDraft({ ...adminDraft, confirmPassword: event.target.value })} /><PasswordVisibilityToggle visible={showConfirmAdminPassword} onToggle={() => setShowConfirmAdminPassword((visible) => !visible)} /></div></label>
                     <label>Status<select value={adminDraft.status} onChange={(event) => setAdminDraft({ ...adminDraft, status: event.target.value })}><option value="active">Active</option><option value="suspended">Inactive</option></select></label>
                   </div>
-                  <h3>Assigned sections</h3>
+                  <datalist id="tirur-zones-datalist">
+                    {TIRUR_ZONES.map((z) => <option key={z} value={z} />)}
+                  </datalist>
+                  <div className="admin-section-head" style={{ marginTop: 12, marginBottom: 6 }}>
+                    <h3 style={{ margin: 0 }}>Assigned sections</h3>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={applyZoneAdminPreset}>
+                      ⚡ Zone Admin Preset (Shops + QR)
+                    </button>
+                  </div>
                   <div className="admin-permission-list">
                     {ADMIN_PERMISSION_OPTIONS.map(([permissionKey, label]) => (
                       <label key={permissionKey} className="admin-checkbox admin-permission-toggle">
@@ -880,10 +1015,11 @@ export default function AdminDashboard() {
                   </section>
                 )}
 
-                <Table headings={['Admin', 'Email', 'Status', 'Assigned Sections', 'Created', 'Last Login', 'Last Logout', 'Last Activity', 'Actions']}>
+                <Table headings={['Admin', 'Zone', 'Email', 'Status', 'Assigned Sections', 'Created', 'Last Login', 'Last Logout', 'Last Activity', 'Actions']}>
                   {data.admins.map((admin) => (
                     <tr key={admin._id}>
                       <td><strong>{admin.name}</strong><small>{admin.phone}</small></td>
+                      <td>{admin.zone ? <span className="zone-badge">{admin.zone}</span> : <span className="text-soft">All Zones</span>}</td>
                       <td>{admin.email}</td>
                       <td><span className={`status ${admin.status === 'active' ? 'active' : 'pending'}`}>{admin.status}</span></td>
                       <td>
@@ -910,13 +1046,13 @@ export default function AdminDashboard() {
                         <button className="btn btn-outline btn-sm" type="button" onClick={() => editAdmin(admin)}>Edit details</button>
                         <button className="btn btn-outline btn-sm" type="button" onClick={() => document.getElementById(`admin-permissions-${admin._id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Permissions</button>
                         <button className="btn btn-outline btn-sm" type="button" onClick={() => { setSelectedAdminId(admin._id); setPanel('admin-activity'); }}>Activity</button>
-                        <button className="btn btn-outline btn-sm" type="button" onClick={() => runAction(() => adminApi.updateAdminStatus(admin._id, admin.status === 'active' ? 'suspended' : 'active'), `Admin ${admin.status === 'active' ? 'deactivated' : 'activated'}.`)}>{admin.status === 'active' ? 'Deactivate' : 'Activate'}</button>
+                        <button className="btn btn-outline btn-sm" type="button" onClick={async () => { const isActive = admin.status === 'active'; const ok = await confirm({ title: `${isActive ? 'Deactivate' : 'Activate'} Admin`, message: `Are you sure you want to ${isActive ? 'deactivate' : 'activate'} ${admin.name}?`, confirmText: isActive ? 'Deactivate' : 'Activate', tone: isActive ? 'warning' : 'success' }); if (ok) runAction(() => adminApi.updateAdminStatus(admin._id, isActive ? 'suspended' : 'active'), `Admin ${isActive ? 'deactivated' : 'activated'}.`); }}>{admin.status === 'active' ? 'Deactivate' : 'Activate'}</button>
                         <button className="btn btn-outline btn-sm" type="button" onClick={() => { const password = window.prompt('Enter a temporary password (minimum 8 characters):'); if (password) runAction(() => adminApi.resetAdminPassword(admin._id, password), 'Admin password reset.'); }}>Reset password</button>
-                        <button className="btn btn-danger btn-sm" type="button" onClick={() => { if (window.confirm(`Remove admin ${admin.name}?`)) runAction(() => adminApi.removeAdmin(admin._id), 'Admin removed.'); }}>Remove</button>
+                        <button className="btn btn-danger btn-sm" type="button" onClick={async () => { const ok = await confirm({ title: 'Remove Admin', message: `Remove admin "${admin.name}"? This action cannot be undone.`, confirmText: 'Remove', tone: 'danger' }); if (ok) runAction(() => adminApi.removeAdmin(admin._id), 'Admin removed.'); }}>Remove</button>
                       </td>
                     </tr>
                   ))}
-                  {!data.admins.length && <EmptyRow columns={9}>No admin accounts found.</EmptyRow>}
+                  {!data.admins.length && <EmptyRow columns={10}>No admin accounts found.</EmptyRow>}
                 </Table>
               </section>
             )}
@@ -1105,10 +1241,22 @@ export default function AdminDashboard() {
                           <small>Owner: {business.ownerName || '—'}</small>
                           <small>Owner phone (Private / Admin Only): {business.ownerPhone || 'Not provided'}</small>
                           <small>Business phone: {business.phone || '—'} · {business.address || 'Address not provided'}</small>
+                          {(business.mapUrl || (business.coordinates?.lat != null && business.coordinates?.lng != null)) && (
+                            <small>
+                              <a
+                                href={business.mapUrl || `https://www.google.com/maps?q=${business.coordinates.lat},${business.coordinates.lng}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ color: 'var(--brand-dark)', fontWeight: 700 }}
+                              >
+                                📍 View detected map pin ↗
+                              </a>
+                            </small>
+                          )}
                           {business.description && <small>{business.description}</small>}
                           {[business.email, business.website].filter(Boolean).map((detail) => <small key={`${business._id}-${detail}`}>{detail}</small>)}
                           <div className="approval-business-images">
-                            {[business.logo, ...(business.images || [])].filter(Boolean).slice(0, 4).map((image, index) => <a href={image} target="_blank" rel="noreferrer" key={`${business._id}-image-${index}`}><img src={image} alt={`${business.businessName || business.name} listing ${index + 1}`} /></a>)}
+                            {[...new Set([business.logo, ...(business.images || [])].filter(Boolean))].slice(0, 8).map((image, index) => <a href={mediaUrl(image)} target="_blank" rel="noreferrer" key={`${business._id}-image-${index}`}><img src={mediaUrl(image)} alt={`${business.businessName || business.name} listing ${index + 1}`} /></a>)}
                           </div>
                         </td>
                         <td>{business.category || '—'}</td>
@@ -1141,18 +1289,74 @@ export default function AdminDashboard() {
               </section>
             )}
 
-            {(panel === 'listings' || panel === 'directory') && (
-              <section className="admin-section"><h2>{panel === 'listings' ? 'Free listing submissions' : 'Directory listings'}</h2>
-                <Table headings={['Business', 'Category', 'Phone', 'Status', 'Action']}>
-                  {data.businesses.map((business) => <tr key={business._id}>
-                    <td><strong>{business.businessName || business.name}</strong><small>Owner: {business.ownerName || '—'}</small><small>Owner phone (Private / Admin Only): {business.ownerPhone || 'Not provided'}</small><small>{business.address || 'Address not provided'}</small></td>
+            {(panel === 'listings' || panel === 'directory') && (() => {
+              const availableZones = [...new Set(data.businesses.map((b) => String(b.zone || '').trim()).filter(Boolean))].sort();
+              const filteredBusinesses = !isZoneAdmin && zoneFilter
+                ? data.businesses.filter((b) => String(b.zone || '').trim().toLowerCase() === zoneFilter.toLowerCase())
+                : data.businesses;
+              return (
+              <section className="admin-section">
+                <div className="admin-section-head">
+                  <div>
+                    <h2 style={{ margin: 0 }}>{panel === 'listings' ? 'Free listing submissions' : 'Directory listings'}</h2>
+                    {isZoneAdmin && <p className="text-soft" style={{ margin: '4px 0 0' }}>Showing shops in your assigned zone: <strong>{user.zone}</strong></p>}
+                  </div>
+                  <div className="admin-header-tools">
+                    {!isZoneAdmin && availableZones.length > 0 && (
+                      <select
+                        className="form-control"
+                        style={{ width: 'auto', minWidth: 160, padding: '6px 10px', fontSize: 13 }}
+                        value={zoneFilter}
+                        onChange={(event) => setZoneFilter(event.target.value)}
+                        aria-label="Filter businesses by zone"
+                      >
+                        <option value="">All Zones</option>
+                        {availableZones.map((z) => <option key={z} value={z}>{z}</option>)}
+                      </select>
+                    )}
+                    <button type="button" className="btn btn-primary btn-sm" onClick={openAddShopModal}>
+                      + Add Shop
+                    </button>
+                  </div>
+                </div>
+                <Table headings={['Business', 'Zone', 'Category', 'Phone', 'Status', 'Action']}>
+                  {filteredBusinesses.map((business) => <tr key={business._id}>
+                    <td>
+                      <strong>{business.businessName || business.name}</strong>
+                      <small>Owner: {business.ownerName || '—'}</small>
+                      <small>Owner phone (Private / Admin Only): {business.ownerPhone || 'Not provided'}</small>
+                      <small>{business.address || 'Address not provided'}</small>
+                      {(business.mapUrl || (business.coordinates?.lat != null && business.coordinates?.lng != null)) && (
+                        <small>
+                          <a
+                            href={business.mapUrl || `https://www.google.com/maps?q=${business.coordinates.lat},${business.coordinates.lng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: 'var(--brand-dark)', fontWeight: 700 }}
+                          >
+                            📍 View Map ↗
+                          </a>
+                        </small>
+                      )}
+                      {[...new Set([business.logo, ...(business.images || [])].filter(Boolean))].length > 0 && (
+                        <div className="approval-business-images">
+                          {[...new Set([business.logo, ...(business.images || [])].filter(Boolean))].slice(0, 8).map((image, index) => (
+                            <a href={mediaUrl(image)} target="_blank" rel="noreferrer" key={`${business._id}-list-img-${index}`}>
+                              <img src={mediaUrl(image)} alt={`${business.businessName || business.name} ${index + 1}`} />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td>{business.zone ? <span className="zone-badge">{business.zone}</span> : <span className="text-soft">{business.location || '—'}</span>}</td>
                     <td>{business.category || '—'}</td><td>{business.phone || '—'}</td><td><span className={`status ${business.status === 'approved' ? 'active' : business.status === 'rejected' ? 'declined' : 'pending'}`}>{business.status}</span></td>
                     <td className="admin-actions">{canAccessAdminSection('businessApprovals') && <>{business.status !== 'approved' && <button className="btn btn-primary btn-sm" type="button" onClick={() => runAction(() => adminApi.updateBizStatus(business._id, 'approved'), 'Business approved.')}>Approve</button>}{business.status === 'approved' && <button className="btn btn-outline btn-sm" type="button" onClick={() => runAction(() => adminApi.updateBizStatus(business._id, 'suspended'), 'Business suspended.')}>Suspend</button>}{business.status === 'pending' && <button className="btn btn-danger btn-sm" type="button" onClick={() => runAction(() => adminApi.updateBizStatus(business._id, 'rejected'), 'Business rejected.')}>Reject</button>}</>}</td>
                   </tr>)}
-                  {!data.businesses.length && <EmptyRow columns={5}>No business listings found.</EmptyRow>}
+                  {!filteredBusinesses.length && <EmptyRow columns={6}>No business listings found.</EmptyRow>}
                 </Table>
               </section>
-            )}
+              );
+            })()}
 
             {panel === 'members' && (
               <section className="admin-section"><h2>Chamber membership applications</h2>
@@ -1167,7 +1371,13 @@ export default function AdminDashboard() {
             )}
 
             {panel === 'qr-directory' && (
-              <section className="admin-section"><h2>Chamber QR Directory</h2>
+              <section className="admin-section">
+                <div className="admin-section-head">
+                  <h2 style={{ margin: 0 }}>Chamber QR Directory</h2>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setQrScannerOpen(true)}>
+                    📷 Scan Member QR Code
+                  </button>
+                </div>
                 <Table headings={['Member', 'Membership #', 'QR', 'Status', 'Actions']}>
                   {data.memberQrCodes.map((entry) => {
                     const membership = entry.membership || {};
@@ -1456,6 +1666,86 @@ export default function AdminDashboard() {
           </>
         )}
       </div>
+
+      <QrScannerModal open={qrScannerOpen} onClose={() => setQrScannerOpen(false)} />
+
+      {addShopOpen && (
+        <div
+          className="modal-bg open"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-add-shop-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !shopSaving) setAddShopOpen(false);
+          }}
+        >
+          <form className="modal-box admin-add-shop-modal" onSubmit={submitAdminShop} noValidate>
+            <div className="modal-box-head">
+              <div>
+                <h2 id="admin-add-shop-title">Add Shop{isZoneAdmin ? ` (${user.zone})` : ''}</h2>
+                <p className="text-soft">Add a shop directly from the {isZoneAdmin ? 'Zone Admin' : 'Admin'} dashboard.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Close add shop form"
+                onClick={() => !shopSaving && setAddShopOpen(false)}
+                disabled={shopSaving}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="admin-field-row">
+              <label>
+                Zone / Area
+                <input
+                  list="tirur-zones-modal-datalist"
+                  className="form-control"
+                  value={isZoneAdmin ? user.zone : shopZone}
+                  disabled={isZoneAdmin}
+                  placeholder="e.g. Tirur Town, BP Angadi"
+                  onChange={(event) => setShopZone(event.target.value)}
+                />
+              </label>
+              {canAccessAdminSection('businessApprovals') && (
+                <label>
+                  Initial Status
+                  <select className="form-control" value={shopStatus} onChange={(event) => setShopStatus(event.target.value)}>
+                    <option value="approved">Approved (Live immediately)</option>
+                    <option value="pending">Pending approval</option>
+                  </select>
+                </label>
+              )}
+            </div>
+            <datalist id="tirur-zones-modal-datalist">
+              {TIRUR_ZONES.map((z) => <option key={z} value={z} />)}
+            </datalist>
+
+            <BusinessFormFields
+              form={shopForm}
+              setForm={setShopForm}
+              errors={shopErrors}
+              setErrors={setShopErrors}
+              coordinates={shopCoords}
+              setCoordinates={setShopCoords}
+              shopImages={shopImages}
+              setShopImages={setShopImages}
+              uploadingImages={uploadingShopImages}
+              setUploadingImages={setUploadingShopImages}
+              autoDetectLocation={false}
+              idPrefix="admin-add-shop"
+            />
+
+            <div className="admin-actions" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+              <button type="button" className="btn btn-outline" onClick={() => setAddShopOpen(false)} disabled={shopSaving}>Cancel</button>
+              <button type="submit" className="btn btn-primary" disabled={shopSaving || uploadingShopImages}>
+                {shopSaving ? 'Saving shop...' : 'Add Shop'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </section>
   );
 }

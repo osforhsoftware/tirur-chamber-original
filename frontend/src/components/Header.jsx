@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { mediaUrl } from '../lib/api';
 import tirurLogo from '../img/images (10).jpg';
 
 const NAV_LINKS = [
@@ -11,18 +12,68 @@ const NAV_LINKS = [
   // { href: '/news',      label: 'News' },
   // { href: '/offers',    label: 'Offers' },
   { href: '/list-business', label: 'List Your Business', badge: 'FREE' },
-  { href: '/membership',    label: 'Chamber Membership' },
 ];
 
 export default function Header() {
-  const location            = useLocation();
-  const [menuOpen, setMenu] = useState(false);
+  const location                  = useLocation();
+  const [menuOpen, setMenu]       = useState(false);
+  const [profileOpen, setProfile] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
+  const profileRef                = useRef(null);
   const { user, isLoggedIn, logout, dashboardPath, roleLabel } = useAuth();
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.profileImage]);
+
+  useEffect(() => {
+    setMenu(false);
+    setProfile(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!profileOpen) return undefined;
+
+    const handlePointerDown = (event) => {
+      if (profileRef.current && !profileRef.current.contains(event.target)) {
+        setProfile(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setProfile(false);
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [profileOpen]);
 
   const isActive = (href) => {
     if (href === '/') return location.pathname === '/';
     return location.pathname.startsWith(href);
   };
+
+  const userName    = user?.name || 'User';
+  const userInitial = userName.charAt(0).toUpperCase();
+  const userAvatarSrc = user?.profileImage && !avatarError ? mediaUrl(user.profileImage) : '';
+
+  const renderAvatar = (extraClass = '') => (
+    <span className={`role-avatar${extraClass ? ` ${extraClass}` : ''}`} aria-hidden="true">
+      {userAvatarSrc ? (
+        <img
+          src={userAvatarSrc}
+          alt=""
+          className="role-avatar-img"
+          onError={() => setAvatarError(true)}
+        />
+      ) : (
+        userInitial
+      )}
+    </span>
+  );
 
   // Role-specific dashboard link
   const dashLinks = isLoggedIn ? [
@@ -69,22 +120,74 @@ export default function Header() {
           {/* Header actions */}
           <div className="header-actions">
             {isLoggedIn ? (
-              <>
-                <Link
-                  to={dashboardPath()}
-                  className="role-pill hide-mobile"
-                  title={`Go to ${roleLabel()} dashboard`}
-                  aria-label={`${user.name} — ${roleLabel()}`}
+              <div className="profile-menu hide-mobile" ref={profileRef}>
+                <button
+                  type="button"
+                  className={`profile-trigger${profileOpen ? ' active' : ''}`}
+                  onClick={() => setProfile((open) => !open)}
+                  aria-haspopup="menu"
+                  aria-expanded={profileOpen}
+                  aria-label="Open profile menu"
                 >
-                  <span className="role-avatar" aria-hidden="true">
-                    {user.name.charAt(0).toUpperCase()}
+                  {renderAvatar()}
+                  <span className="profile-trigger-label">Profile</span>
+                  <span className={`profile-chevron${profileOpen ? ' open' : ''}`} aria-hidden="true">
+                    ▾
                   </span>
-                  <span className="hide-mobile">{user.name}</span>
-                </Link>
-                <button className="btn btn-outline btn-sm" onClick={logout} aria-label="Log out">
-                  Logout
                 </button>
-              </>
+
+                {profileOpen && (
+                  <div className="profile-dropdown" role="menu" aria-label="Profile options">
+                    <div className="profile-dropdown-header">
+                      {renderAvatar('role-avatar-lg')}
+                      <div className="profile-dropdown-user">
+                        <strong className="profile-dropdown-name">{userName}</strong>
+                        <span className="profile-dropdown-role">
+                          {roleLabel()}
+                          {user?.email ? ` · ${user.email}` : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="profile-dropdown-divider" />
+
+                    <Link
+                      to={dashboardPath()}
+                      className={`profile-dropdown-item${isActive(dashboardPath()) ? ' active' : ''}`}
+                      role="menuitem"
+                      onClick={() => setProfile(false)}
+                    >
+                      <span aria-hidden="true">👤</span>
+                      <span>My {roleLabel()}</span>
+                    </Link>
+
+                    <Link
+                      to="/membership"
+                      className={`profile-dropdown-item${isActive('/membership') ? ' active' : ''}`}
+                      role="menuitem"
+                      onClick={() => setProfile(false)}
+                    >
+                      <span aria-hidden="true">🎖️</span>
+                      <span>Apply Chamber Membership</span>
+                    </Link>
+
+                    <div className="profile-dropdown-divider" />
+
+                    <button
+                      type="button"
+                      className="profile-dropdown-item profile-dropdown-logout"
+                      role="menuitem"
+                      onClick={() => {
+                        setProfile(false);
+                        logout();
+                      }}
+                    >
+                      <span aria-hidden="true">🚪</span>
+                      <span>Logout</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <Link to="/login" className="btn btn-primary btn-sm">Login</Link>
             )}
@@ -151,9 +254,16 @@ export default function Header() {
             {isLoggedIn ? (
               <>
                 <div className="role-pill" style={{ justifyContent: 'center' }}>
-                  <span className="role-avatar">{user.name.charAt(0).toUpperCase()}</span>
-                  {user.name} · {roleLabel()}
+                  {renderAvatar()}
+                  <span>{userName} · {roleLabel()}</span>
                 </div>
+                <Link
+                  to="/membership"
+                  className="btn btn-primary btn-block"
+                  onClick={() => setMenu(false)}
+                >
+                  Apply Chamber Membership
+                </Link>
                 <button
                   className="btn btn-outline btn-block"
                   onClick={() => { logout(); setMenu(false); }}

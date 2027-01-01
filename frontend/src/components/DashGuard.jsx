@@ -11,7 +11,10 @@ import { useAuth } from '../context/AuthContext';
 export default function DashGuard({ requiredRole, children }) {
   const { user, loading, isLoggedIn, dashboardPath } = useAuth();
   const navigate = useNavigate();
-  const hasRequiredRole = user?.role === requiredRole || (requiredRole === 'admin' && user?.role === 'super_admin');
+  const hasRequiredRole =
+    user?.role === requiredRole ||
+    (requiredRole === 'admin' && user?.role === 'super_admin') ||
+    (requiredRole === 'shop_owner' && user?.role === 'chamber_member');
   const inactiveAdmin = ['admin', 'super_admin'].includes(user?.role) && user?.status !== 'active';
 
   useEffect(() => {

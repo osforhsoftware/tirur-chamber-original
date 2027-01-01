@@ -1,6 +1,5 @@
 import { useAuth } from '../context/AuthContext';
 import AdminDashboard from './AdminDashboard.jsx';
-import ChamberMemberDashboard from './ChamberMemberDashboard.jsx';
 import JobSeekerDashboard from './JobSeekerDashboard.jsx';
 import ShopOwnerDashboard from './ShopOwnerDashboard.jsx';
 
@@ -8,9 +7,8 @@ export default function Dashboard() {
   const { user, roleLabel, logout, isAdmin, isChamberMember, isJobSeeker, isShopOwner } = useAuth();
 
   if (isAdmin) return <AdminDashboard />;
-  if (isChamberMember) return <ChamberMemberDashboard />;
+  if (isChamberMember || isShopOwner) return <ShopOwnerDashboard />;
   if (isJobSeeker) return <JobSeekerDashboard />;
-  if (isShopOwner) return <ShopOwnerDashboard />;
 
   return (
     <section className="section">

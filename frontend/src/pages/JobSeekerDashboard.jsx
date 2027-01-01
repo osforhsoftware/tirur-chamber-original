@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { jobSeekerApi, publicApi, auth } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/Toast.jsx';
 import PasswordVisibilityToggle from '../components/PasswordVisibilityToggle.jsx';
+import ProfileAvatarUpload from '../components/ProfileAvatarUpload.jsx';
 
 const TABS = [
   ['overview', '📊 Overview'], ['profile', '👤 Profile'], ['cv', '📄 My CV'],
@@ -9,10 +11,11 @@ const TABS = [
   ['notifications', '🔔 Notifications'], ['settings', '⚙️ Settings'],
 ];
 
-const emptyProfile = { name: '', email: '', phone: '', location: '', bio: '', education: '', experience: '', skills: '' };
+const emptyProfile = { name: '', email: '', phone: '', location: '', bio: '', education: '', experience: '', skills: '', profileImage: '' };
 
 export default function JobSeekerDashboard() {
   const toast = useToast();
+  const { updateUser } = useAuth();
   const [tab, setTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -49,6 +52,7 @@ export default function JobSeekerDashboard() {
         name: user.name || '', email: user.email || '', phone: user.phone || '',
         location: user.location || '', bio: user.bio || '', education: user.education || '',
         experience: user.experience || '', skills: Array.isArray(user.skills) ? user.skills.join(', ') : user.skills || '',
+        profileImage: user.profileImage || '',
       });
       setCv(cvResult.cv || null);
       setJobs(jobsResult.data || []);
@@ -64,6 +68,20 @@ export default function JobSeekerDashboard() {
 
   useEffect(() => { loadData().catch(() => {}); }, []);
 
+  useEffect(() => {
+    if (!applicationJob) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !saving) setApplicationJob(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [applicationJob, saving]);
+
   async function saveProfile(event) {
     event.preventDefault();
     setSaving(true);
@@ -73,7 +91,13 @@ export default function JobSeekerDashboard() {
         skills: profile.skills.split(',').map((skill) => skill.trim()).filter(Boolean),
       });
       const user = result.user || {};
-      setProfile((current) => ({ ...current, ...user, skills: Array.isArray(user.skills) ? user.skills.join(', ') : current.skills }));
+      setProfile((current) => ({
+        ...current,
+        ...user,
+        profileImage: user.profileImage || '',
+        skills: Array.isArray(user.skills) ? user.skills.join(', ') : current.skills,
+      }));
+      updateUser(user);
       toast('Profile saved.', 'success');
     } catch (error) {
       toast(error.message || 'Unable to save profile.', 'error');
@@ -242,6 +266,14 @@ export default function JobSeekerDashboard() {
 
             {tab === 'profile' && <form className="chamber-panel chamber-form" onSubmit={saveProfile}>
               <h2>My profile</h2>
+              <ProfileAvatarUpload
+                value={profile.profileImage}
+                name={profile.name}
+                onChange={(nextImage) => setProfile((current) => ({ ...current, profileImage: nextImage }))}
+                disabled={saving}
+                label="Profile Photo"
+                helperText="JPG, PNG, or WebP · Max 2 MB"
+              />
               <div className="admin-field-row"><label>Name<input value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} required /></label><label>Email<input type="email" value={profile.email} onChange={(event) => setProfile({ ...profile, email: event.target.value })} required /></label></div>
               <div className="admin-field-row"><label>Phone<input value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value })} /></label><label>Location<input value={profile.location} onChange={(event) => setProfile({ ...profile, location: event.target.value })} /></label></div>
               <label>Bio<textarea rows="4" value={profile.bio} onChange={(event) => setProfile({ ...profile, bio: event.target.value })} /></label>
@@ -281,8 +313,21 @@ export default function JobSeekerDashboard() {
       {applicationJob && (
         <div className="modal-bg open" role="dialog" aria-modal="true" aria-labelledby="job-application-title" onClick={(event) => { if (event.target === event.currentTarget && !saving) setApplicationJob(null); }}>
           <form className="modal-box jobseeker-apply-modal" onSubmit={submitApplication}>
-            <h2 id="job-application-title">Apply: {applicationJob.title}</h2>
-            <p className="text-soft">{applicationJob.company || 'Local business'}</p>
+            <div className="modal-box-head">
+              <div>
+                <h2 id="job-application-title">Apply: {applicationJob.title}</h2>
+                <p className="text-soft">{applicationJob.company || 'Local business'}</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => !saving && setApplicationJob(null)}
+                aria-label="Close application form"
+                disabled={saving}
+              >
+                ✕
+              </button>
+            </div>
             <div className="admin-field-row" style={{ marginTop: 12 }}>
               <label>Education
                 <input value={applicationForm.education} onChange={(event) => setApplicationForm({ ...applicationForm, education: event.target.value })} placeholder="Your highest qualification" />

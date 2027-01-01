@@ -74,6 +74,8 @@ const userSchema = new mongoose.Schema(
       required: true,
     },
     isActive: { type: Boolean, default: true },
+    zone: { type: String, trim: true, default: '' },
+    profileImage: { type: String, trim: true, default: '' },
     location: { type: String, trim: true },
     bio: { type: String, trim: true },
     education: { type: String, trim: true },

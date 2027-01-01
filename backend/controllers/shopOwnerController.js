@@ -10,11 +10,32 @@ const crypto = require('crypto');
 const Notification = require('../models/Notification');
 const QrCode = require('../models/QrCode');
 const { hasActivePaidMembership } = require('../services/chamberMembership');
+const { persistUploadedImage, persistUploadedImages } = require('../services/linkedImage');
 
 const APPLICATION_STATUSES = ['submitted', 'eligible', 'not_eligible', 'shortlisted', 'rejected'];
 const BUSINESS_STATUSES = ['pending', 'approved', 'rejected', 'suspended'];
 const JOB_STATUSES = ['pending', 'published', 'rejected', 'closed'];
 const MEMBERSHIP_STATUSES = ['pending', 'active', 'rejected', 'expired', 'suspended'];
+const MAX_SHOPS_PER_OWNER = 20;
+
+const normalizeLocationMeta = (coordinates, mapUrl) => {
+  let resolvedCoordinates;
+  if (coordinates && typeof coordinates === 'object') {
+    const lat = Number(coordinates.lat);
+    const lng = Number(coordinates.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      resolvedCoordinates = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+    }
+  }
+  let resolvedMapUrl = typeof mapUrl === 'string' ? mapUrl.trim() : '';
+  if (resolvedMapUrl && !/^https:\/\/\S+$/i.test(resolvedMapUrl)) {
+    resolvedMapUrl = '';
+  }
+  if (!resolvedMapUrl && resolvedCoordinates) {
+    resolvedMapUrl = `https://www.google.com/maps?q=${resolvedCoordinates.lat},${resolvedCoordinates.lng}`;
+  }
+  return { coordinates: resolvedCoordinates, mapUrl: resolvedMapUrl || undefined };
+};
 
 const invalidId = (id) => !mongoose.isValidObjectId(id);
 const getById = async (Model, id, message = 'Resource not found.') => {
@@ -26,7 +47,7 @@ const getById = async (Model, id, message = 'Resource not found.') => {
 const assertOwner = (record, userId) => {
   if (!record.owner || record.owner.toString() !== userId.toString()) { const error = new Error('You do not own this resource.'); error.statusCode = 403; throw error; }
 };
-const safeUser = (user) => ({ _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, status: user.status, createdAt: user.createdAt, updatedAt: user.updatedAt });
+const safeUser = (user) => ({ _id: user._id, name: user.name, email: user.email, phone: user.phone, profileImage: user.profileImage || '', role: user.role, status: user.status, createdAt: user.createdAt, updatedAt: user.updatedAt });
 const notify = async (data) => Notification.create(data).catch((error) => { if (error.code !== 11000) throw error; });
 const listParams = (query) => ({ page: Math.max(Number.parseInt(query.page, 10) || 1, 1), limit: Math.min(Math.max(Number.parseInt(query.limit, 10) || 20, 1), 100) });
 
@@ -34,37 +55,150 @@ const getProfile = async (req, res) => res.json({ user: safeUser(req.currentUser
 const updateProfile = async (req, res) => {
   const allowed = ['name', 'email', 'phone'];
   Object.keys(req.body).forEach((key) => { if (allowed.includes(key)) req.currentUser[key] = req.body[key]; });
+  if (Object.prototype.hasOwnProperty.call(req.body, 'profileImage')) {
+    const raw = req.body.profileImage;
+    if (raw === '' || raw === null) {
+      req.currentUser.profileImage = '';
+    } else {
+      try {
+        req.currentUser.profileImage = await persistUploadedImage(raw, 'Profile image');
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ message: err.message });
+      }
+    }
+  }
   await req.currentUser.save();
   res.json({ user: safeUser(req.currentUser) });
 };
 
 const getBusiness = async (req, res) => {
-  const business = await Business.findOne({ owner: req.currentUser._id });
-  res.json({ business: business || null });
+  const businesses = await Business.find({ owner: req.currentUser._id }).sort({ createdAt: -1 });
+  res.json({
+    business: businesses[0] || null,
+    businesses,
+    count: businesses.length,
+    limit: MAX_SHOPS_PER_OWNER,
+  });
 };
 const createBusiness = async (req, res) => {
-  const existing = await Business.findOne({ owner: req.currentUser._id });
-  if (existing) return res.status(409).json({ message: 'You already have a business profile.' });
-  const { businessName, name, category, description, phone, email, address, location, logo, images, website, socialLinks } = req.body;
-  const resolvedName = businessName || name;
-  if (!resolvedName || !category || !description || !phone || !address) return res.status(400).json({ message: 'Business name, category, description, phone, and address are required.' });
-  const business = await Business.create({ name: resolvedName, businessName: resolvedName, category, description, phone, email, address, location, logo, images, website, socialLinks, owner: req.currentUser._id, ownerName: req.currentUser.name, status: 'pending' });
-  await notify({ type: 'business_submitted', message: `New business submitted by ${req.currentUser.name}.`, recipient: null, entityType: 'Business', entityId: business._id });
-  res.status(201).json({ business });
+  const existingCount = await Business.countDocuments({ owner: req.currentUser._id });
+  if (existingCount >= MAX_SHOPS_PER_OWNER) {
+    return res.status(409).json({
+      message: `Shop limit reached. You can add up to ${MAX_SHOPS_PER_OWNER} shops per account.`,
+      limit: MAX_SHOPS_PER_OWNER,
+      count: existingCount,
+    });
+  }
+  const {
+    businessName, name, ownerName, ownerPhone, category, description, phone, email,
+    address, location, coordinates, mapUrl, logo, images, website, hours, open, socialLinks,
+  } = req.body;
+  const resolvedName = String(businessName || name || '').trim();
+  if (!resolvedName || !category || !description || !phone || !address) {
+    return res.status(400).json({ message: 'Business name, category, description, phone, and address are required.' });
+  }
+  if (ownerPhone && !/^[0-9+\s-]{10,15}$/.test(String(ownerPhone).trim())) {
+    return res.status(400).json({ message: 'Enter a valid owner phone number.' });
+  }
+  const persistedImages = await persistUploadedImages(images, { maxCount: 8, label: 'Shop image' });
+  const persistedLogo = logo ? await persistUploadedImage(logo, 'Business logo') : (persistedImages[0] || undefined);
+  const locationMeta = normalizeLocationMeta(coordinates, mapUrl);
+  const business = await Business.create({
+    name: resolvedName,
+    businessName: resolvedName,
+    category,
+    description,
+    phone,
+    email,
+    address,
+    location,
+    ...locationMeta,
+    logo: persistedLogo,
+    images: persistedImages,
+    website,
+    hours,
+    ...(open !== undefined ? { open: Boolean(open) } : {}),
+    socialLinks,
+    owner: req.currentUser._id,
+    ownerName: String(ownerName || req.currentUser.name || '').trim() || req.currentUser.name,
+    ...(ownerPhone ? { ownerPhone: String(ownerPhone).trim() } : {}),
+    status: 'pending',
+  });
+  const admins = await User.find({ role: { $in: ['admin', 'super_admin'] }, status: 'active' }).select('_id').lean();
+  if (admins.length > 0) {
+    await Promise.all(admins.map((admin) => notify({
+      type: 'business_submitted',
+      message: `New shop submitted for approval by ${req.currentUser.name}: "${business.name}" (${business.category}).`,
+      recipient: admin._id,
+      entityType: 'Business',
+      entityId: business._id,
+    })));
+  }
+  const responseBusiness = business.toObject();
+  delete responseBusiness.ownerPhone;
+  res.status(201).json({
+    business: responseBusiness,
+    count: existingCount + 1,
+    limit: MAX_SHOPS_PER_OWNER,
+  });
 };
 const updateBusiness = async (req, res) => {
   const business = await getById(Business, req.params.id, 'Business not found.');
   assertOwner(business, req.currentUser._id);
-  const allowed = ['businessName', 'name', 'category', 'description', 'phone', 'email', 'address', 'location', 'logo', 'images', 'website', 'socialLinks'];
+  const allowed = ['businessName', 'name', 'ownerName', 'ownerPhone', 'category', 'description', 'phone', 'email', 'address', 'location', 'website', 'hours', 'open', 'socialLinks'];
+  if (req.body.ownerPhone && !/^[0-9+\s-]{10,15}$/.test(String(req.body.ownerPhone).trim())) {
+    return res.status(400).json({ message: 'Enter a valid owner phone number.' });
+  }
   Object.keys(req.body).forEach((key) => { if (allowed.includes(key)) business[key] = req.body[key]; });
-  if (req.body.businessName) business.name = req.body.businessName;
-  if (req.body.name) business.businessName = req.body.name;
+  if (req.body.businessName) business.name = String(req.body.businessName).trim();
+  if (req.body.name) {
+    business.name = String(req.body.name).trim();
+    business.businessName = String(req.body.name).trim();
+  }
+  if (req.body.coordinates !== undefined || req.body.mapUrl !== undefined) {
+    if (req.body.coordinates === null) {
+      business.coordinates = undefined;
+      business.mapUrl = '';
+    } else {
+      const locationMeta = normalizeLocationMeta(
+        req.body.coordinates !== undefined ? req.body.coordinates : business.coordinates,
+        req.body.mapUrl !== undefined ? req.body.mapUrl : business.mapUrl,
+      );
+      business.coordinates = locationMeta.coordinates;
+      business.mapUrl = locationMeta.mapUrl || '';
+    }
+  }
+  if (req.body.images !== undefined) {
+    business.images = await persistUploadedImages(req.body.images, { maxCount: 8, label: 'Shop image' });
+    if (req.body.logo === undefined) {
+      business.logo = business.images[0] || '';
+    }
+  }
+  if (req.body.logo !== undefined) {
+    business.logo = req.body.logo ? await persistUploadedImage(req.body.logo, 'Business logo') : (business.images?.[0] || '');
+  }
   business.status = 'pending';
   business.rejectionReason = '';
   await business.save();
-  res.json({ business });
+  const responseBusiness = business.toObject();
+  delete responseBusiness.ownerPhone;
+  res.json({ business: responseBusiness });
 };
-const deleteBusiness = async (req, res) => { const business = await getById(Business, req.params.id); assertOwner(business, req.currentUser._id); await Business.deleteOne({ _id: business._id }); res.json({ message: 'Business deleted.' }); };
+const deleteBusiness = async (req, res) => {
+  const business = await getById(Business, req.params.id, 'Business not found.');
+  assertOwner(business, req.currentUser._id);
+  const linkedMembership = await ChamberMembership.findOne({
+    business: business._id,
+    status: { $in: ['pending', 'active'] },
+  }).select('_id status');
+  if (linkedMembership) {
+    return res.status(409).json({
+      message: `Cannot delete this shop while it is linked to an ${linkedMembership.status} Chamber Membership.`,
+    });
+  }
+  await Business.deleteOne({ _id: business._id });
+  res.json({ message: 'Shop deleted.' });
+};
 
 const jobInput = (body) => ({
   title: body.title, description: body.description, category: body.category, location: body.location,
@@ -78,14 +212,31 @@ const validateJob = (body) => {
   if (body.closingDate && Number.isNaN(new Date(body.closingDate).valueOf())) { const error = new Error('Invalid closing date.'); error.statusCode = 400; throw error; }
   if (body.applicationMethod === 'external' && !body.applicationLink) { const error = new Error('Application link is required for external applications.'); error.statusCode = 400; throw error; }
 };
+const resolveOwnerBusiness = async (ownerId, businessId) => {
+  if (businessId) {
+    if (invalidId(businessId)) {
+      const error = new Error('Invalid shop selection.');
+      error.statusCode = 400;
+      throw error;
+    }
+    const chosen = await Business.findOne({ _id: businessId, owner: ownerId });
+    if (!chosen) {
+      const error = new Error('Selected shop was not found in your account.');
+      error.statusCode = 404;
+      throw error;
+    }
+    return chosen;
+  }
+  return Business.findOne({ owner: ownerId }).sort({ createdAt: 1 });
+};
 const getOwnerJobs = async (req, res) => {
   const { page, limit } = listParams(req.query); const filter = { owner: req.currentUser._id }; if (req.query.status && JOB_STATUSES.includes(req.query.status)) filter.status = req.query.status;
-  const [data, total] = await Promise.all([Job.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit), Job.countDocuments(filter)]);
+  const [data, total] = await Promise.all([Job.find(filter).populate('business', 'name category status').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit), Job.countDocuments(filter)]);
   res.json({ data, pagination: { page, limit, total, totalPages: total ? Math.ceil(total / limit) : 0 } });
 };
 const getOwnerJob = async (req, res) => { const job = await getById(Job, req.params.id, 'Job not found.'); assertOwner(job, req.currentUser._id); res.json({ job }); };
 const createJob = async (req, res) => {
-  validateJob(req.body); const business = await Business.findOne({ owner: req.currentUser._id });
+  validateJob(req.body); const business = await resolveOwnerBusiness(req.currentUser._id, req.body.businessId);
   const isChamberMember = req.currentUser.role === 'chamber_member' && req.currentUser.status === 'active';
   const job = await Job.create({
     ...jobInput(req.body),
@@ -111,6 +262,13 @@ const updateJob = async (req, res) => {
   if (job.status === 'closed') return res.status(400).json({ message: 'Closed jobs cannot be edited.' });
   const isChamberMember = req.currentUser.role === 'chamber_member' && req.currentUser.status === 'active';
   validateJob({ ...job.toObject(), ...req.body }); Object.assign(job, jobInput(req.body));
+  if (req.body.businessId) {
+    const selectedBusiness = await resolveOwnerBusiness(req.currentUser._id, req.body.businessId);
+    if (selectedBusiness) {
+      job.business = selectedBusiness._id;
+      job.company = selectedBusiness.name;
+    }
+  }
   job.status = isChamberMember ? 'published' : 'pending';
   job.rejectionReason = '';
   await job.save();
@@ -211,7 +369,7 @@ const verifyMembershipPayment = async (req, res) => {
 const getMembership = async (req, res) => res.json({ membership: await ChamberMembership.findOne({ user: req.currentUser._id }).populate('business') });
 const createMembership = async (req, res) => {
   const existing = await ChamberMembership.findOne({ user: req.currentUser._id }); if (existing) return res.status(409).json({ message: 'A Chamber Membership application already exists.' });
-  const business = await Business.findOne({ owner: req.currentUser._id }); if (!business) return res.status(400).json({ message: 'Create a business profile before applying.' });
+  const business = await resolveOwnerBusiness(req.currentUser._id, req.body.businessId); if (!business) return res.status(400).json({ message: 'Create a business profile before applying.' });
   const payment = await MembershipPayment.findOne({ user: req.currentUser._id, orderId: req.body.paymentOrderId, status: 'verified', plan: req.body.plan });
   if (!payment) return res.status(400).json({ message: 'Complete and verify payment before submitting your application.' });
   const membership = await ChamberMembership.create({
@@ -234,10 +392,10 @@ const getDashboard = async (req, res) => {
     Business.countDocuments({ owner: req.currentUser._id }), Job.countDocuments({ owner: req.currentUser._id }), Job.countDocuments({ owner: req.currentUser._id, status: 'pending' }), Job.countDocuments({ owner: req.currentUser._id, status: 'published' }), Job.countDocuments({ owner: req.currentUser._id, status: 'closed' }), Job.find({ owner: req.currentUser._id }).select('_id'), Notification.countDocuments({ recipient: req.currentUser._id, readAt: null }),
   ]);
   const applications = await JobApplication.countDocuments({ job: { $in: jobIds.map((job) => job._id) } }); const shortlisted = await JobApplication.countDocuments({ job: { $in: jobIds.map((job) => job._id) }, status: 'shortlisted' });
-  res.json({ businesses, jobs: { total: totalJobs, pending: pendingJobs, published: publishedJobs, closed: closedJobs }, applications, shortlisted, notifications });
+  res.json({ businesses, shopLimit: MAX_SHOPS_PER_OWNER, jobs: { total: totalJobs, pending: pendingJobs, published: publishedJobs, closed: closedJobs }, applications, shortlisted, notifications });
 };
 const getNotifications = async (req, res) => { const { page, limit } = listParams(req.query); const filter = { recipient: req.currentUser._id }; const [data, total] = await Promise.all([Notification.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit), Notification.countDocuments(filter)]); res.json({ data, pagination: { page, limit, total, totalPages: total ? Math.ceil(total / limit) : 0 } }); };
 const markNotificationRead = async (req, res) => { const notification = await getById(Notification, req.params.id); if (notification.recipient.toString() !== req.currentUser._id.toString()) return res.status(403).json({ message: 'You do not own this notification.' }); notification.readAt = new Date(); await notification.save(); res.json({ notification }); };
 const markAllNotificationsRead = async (req, res) => { const result = await Notification.updateMany({ recipient: req.currentUser._id, readAt: null }, { readAt: new Date() }); res.json({ modifiedCount: result.modifiedCount }); };
 
-module.exports = { getProfile, updateProfile, getBusiness, createBusiness, updateBusiness, deleteBusiness, getOwnerJobs, getOwnerJob, createJob, updateJob, deleteJob, closeJob, getApplications, getApplication, getApplicationCv, updateApplicationStatus, getMembership, createMembership, updateMembership, createMembershipPaymentOrder, verifyMembershipPayment, getDashboard, getNotifications, markNotificationRead, markAllNotificationsRead };
+module.exports = { MAX_SHOPS_PER_OWNER, getProfile, updateProfile, getBusiness, createBusiness, updateBusiness, deleteBusiness, getOwnerJobs, getOwnerJob, createJob, updateJob, deleteJob, closeJob, getApplications, getApplication, getApplicationCv, updateApplicationStatus, getMembership, createMembership, updateMembership, createMembershipPaymentOrder, verifyMembershipPayment, getDashboard, getNotifications, markNotificationRead, markAllNotificationsRead };

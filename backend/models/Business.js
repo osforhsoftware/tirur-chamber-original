@@ -12,6 +12,12 @@ const businessSchema = new mongoose.Schema(
     email: { type: String, lowercase: true, trim: true },
     address: { type: String, trim: true },
     location: { type: String, trim: true },
+    zone: { type: String, trim: true, default: '' },
+    coordinates: {
+      lat: { type: Number },
+      lng: { type: Number },
+    },
+    mapUrl: { type: String, trim: true },
     description: { type: String, trim: true },
     logo: { type: String, trim: true },
     images: [{ type: String, trim: true }],

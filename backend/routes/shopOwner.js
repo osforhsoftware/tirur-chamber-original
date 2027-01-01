@@ -13,9 +13,13 @@ router.get('/profile', asyncHandler(controller.getProfile));
 router.patch('/profile', asyncHandler(controller.updateProfile));
 
 router.get('/business', asyncHandler(controller.getBusiness));
+router.get('/businesses', asyncHandler(controller.getBusiness));
 router.post('/business', asyncHandler(controller.createBusiness));
+router.post('/businesses', asyncHandler(controller.createBusiness));
 router.patch('/business/:id', asyncHandler(controller.updateBusiness));
+router.patch('/businesses/:id', asyncHandler(controller.updateBusiness));
 router.delete('/business/:id', asyncHandler(controller.deleteBusiness));
+router.delete('/businesses/:id', asyncHandler(controller.deleteBusiness));
 
 router.get('/jobs', asyncHandler(controller.getOwnerJobs));
 router.get('/jobs/:id', asyncHandler(controller.getOwnerJob));

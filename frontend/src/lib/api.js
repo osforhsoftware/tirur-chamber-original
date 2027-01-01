@@ -84,12 +84,13 @@ export function clearAuthSession() {
 
 // -- Convenience API methods --
 export const auth = {
-  login:          (body) => apiRequest('/auth/login',           { method: 'POST', body: JSON.stringify(body) }),
-  register:       (body) => apiRequest('/auth/register',        { method: 'POST', body: JSON.stringify(body) }),
-  me:             ()     => apiRequest('/auth/me'),
-  changePassword: (body) => apiRequest('/auth/password',        { method: 'PATCH', body: JSON.stringify(body) }),
-  forgotPassword: (body) => apiRequest('/auth/forgot-password', { method: 'POST', body: JSON.stringify(body) }),
-  resetPassword:  (body) => apiRequest('/auth/reset-password',  { method: 'POST', body: JSON.stringify(body) }),
+  login:              (body) => apiRequest('/auth/login',           { method: 'POST', body: JSON.stringify(body) }),
+  register:           (body) => apiRequest('/auth/register',        { method: 'POST', body: JSON.stringify(body) }),
+  me:                 ()     => apiRequest('/auth/me'),
+  updateProfileImage: (profileImage) => apiRequest('/auth/profile-image', { method: 'PATCH', body: JSON.stringify({ profileImage }) }),
+  changePassword:     (body) => apiRequest('/auth/password',        { method: 'PATCH', body: JSON.stringify(body) }),
+  forgotPassword:     (body) => apiRequest('/auth/forgot-password', { method: 'POST', body: JSON.stringify(body) }),
+  resetPassword:      (body) => apiRequest('/auth/reset-password',  { method: 'POST', body: JSON.stringify(body) }),
 };
 
 export const publicApi = {
@@ -134,6 +135,7 @@ export const adminApi = {
   deleteUser:       (id)            => apiRequest(`/admin/users/${id}`, { method: 'DELETE' }),
   // businesses
   businesses:       (p = '')        => apiRequest(`/admin/businesses?${p}`),
+  createBiz:        (body)          => apiRequest('/admin/businesses', { method: 'POST', body: JSON.stringify(body) }),
   updateBizStatus:  (id, s, rejectionReason = '') => apiRequest(`/admin/businesses/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status: s, rejectionReason }) }),
   deleteBiz:        (id)            => apiRequest(`/admin/businesses/${id}`, { method: 'DELETE' }),
   // chamber
@@ -191,9 +193,10 @@ export const shopOwnerApi = {
   profile:       ()          => apiRequest('/shop-owner/profile'),
   updateProfile: (body)      => apiRequest('/shop-owner/profile', { method: 'PATCH', body: JSON.stringify(body) }),
   business:      ()          => apiRequest('/shop-owner/business'),
-  createBiz:     (body)      => apiRequest('/shop-owner/business', { method: 'POST', body: JSON.stringify(body) }),
-  updateBiz:     (id, body)  => apiRequest(`/shop-owner/business/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteBiz:     (id)        => apiRequest(`/shop-owner/business/${id}`, { method: 'DELETE' }),
+  businesses:    ()          => apiRequest('/shop-owner/businesses'),
+  createBiz:     (body)      => apiRequest('/shop-owner/businesses', { method: 'POST', body: JSON.stringify(body) }),
+  updateBiz:     (id, body)  => apiRequest(`/shop-owner/businesses/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteBiz:     (id)        => apiRequest(`/shop-owner/businesses/${id}`, { method: 'DELETE' }),
   jobs:          ()          => apiRequest('/shop-owner/jobs'),
   createJob:     (body)      => apiRequest('/shop-owner/jobs', { method: 'POST', body: JSON.stringify(body) }),
   updateJob:     (id, body)  => apiRequest(`/shop-owner/jobs/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),

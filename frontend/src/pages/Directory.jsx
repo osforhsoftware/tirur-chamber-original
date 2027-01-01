@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
-import { publicApi } from '../lib/api';
+import { mediaUrl, publicApi } from '../lib/api';
 
 const CATEGORIES = [
   'All', 'Food & Dining', 'Fashion', 'Healthcare', 'Education',
@@ -9,11 +9,25 @@ const CATEGORIES = [
 ];
 
 function BusinessModal({ biz, onClose }) {
+  const photos = [...new Set([biz.logo, ...(biz.images || [])].filter(Boolean))].map(mediaUrl).filter(Boolean);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const mapHref = biz.mapUrl || (
+    biz.coordinates?.lat != null && biz.coordinates?.lng != null
+      ? `https://www.google.com/maps?q=${biz.coordinates.lat},${biz.coordinates.lng}`
+      : ''
+  );
+
+  useEffect(() => {
+    setActivePhotoIndex(0);
+  }, [biz?._id]);
+
   useEffect(() => {
     const handler = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [onClose]);
+
+  const coverThumb = photos[0] || '';
 
   return (
     <div
@@ -23,16 +37,16 @@ function BusinessModal({ biz, onClose }) {
       aria-modal="true"
       aria-label={biz.businessName || biz.name}
     >
-      <div style={{ background: '#fff', borderRadius: 18, padding: 24, width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', position: 'relative' }}>
+      <div style={{ background: '#fff', borderRadius: 18, padding: 24, width: '100%', maxWidth: 500, maxHeight: '90vh', overflowY: 'auto', position: 'relative' }}>
         <button
           onClick={onClose}
-          style={{ position: 'absolute', top: 14, right: 14, border: 'none', background: 'var(--bg)', borderRadius: '50%', width: 32, height: 32, cursor: 'pointer', fontSize: 16 }}
+          style={{ position: 'absolute', top: 14, right: 14, border: 'none', background: 'var(--bg)', borderRadius: '50%', width: 32, height: 32, cursor: 'pointer', fontSize: 16, zIndex: 2 }}
           aria-label="Close"
         >✕</button>
         <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', marginBottom: 16 }}>
           <div className="biz-logo" style={{ width: 64, height: 64, fontSize: 22, flexShrink: 0 }}>
-            {biz.logo
-              ? <img src={biz.logo} alt={biz.name} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 12 }} />
+            {coverThumb
+              ? <img src={coverThumb} alt={biz.name} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 12 }} />
               : (biz.name ? biz.name.charAt(0) : 'B')}
           </div>
           <div>
@@ -42,6 +56,28 @@ function BusinessModal({ biz, onClose }) {
             <span className={`tag ${biz.open ? 'tag-open' : 'tag-closed'}`}>{biz.open ? 'Open' : 'Closed'}</span>
           </div>
         </div>
+        {photos.length > 0 && (
+          <div className="biz-modal-gallery">
+            <div className="biz-modal-main-photo">
+              <img src={photos[activePhotoIndex] || photos[0]} alt={`${biz.businessName || biz.name} photo ${activePhotoIndex + 1}`} />
+            </div>
+            {photos.length > 1 && (
+              <div className="biz-modal-thumbs" role="list" aria-label="Shop photos">
+                {photos.map((photo, idx) => (
+                  <button
+                    key={`${photo}-${idx}`}
+                    type="button"
+                    className={`biz-modal-thumb${idx === activePhotoIndex ? ' is-active' : ''}`}
+                    onClick={() => setActivePhotoIndex(idx)}
+                    aria-label={`View shop photo ${idx + 1}`}
+                  >
+                    <img src={photo} alt="" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {biz.description && (
           <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', lineHeight: 1.65, marginBottom: 14 }}>{biz.description}</p>
         )}
@@ -58,10 +94,19 @@ function BusinessModal({ biz, onClose }) {
             </div>
           ))}
         </div>
-        {biz.website && (
-          <a href={biz.website} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-block">
-            Visit Website →
-          </a>
+        {(mapHref || biz.website) && (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {mapHref && (
+              <a href={mapHref} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-block">
+                📍 View Location on Google Maps ↗
+              </a>
+            )}
+            {biz.website && (
+              <a href={biz.website} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-block">
+                Visit Website →
+              </a>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -207,8 +252,8 @@ export default function Directory() {
                 role="listitem"
               >
                 <div className="biz-logo" aria-hidden="true">
-                  {biz.logo
-                    ? <img src={biz.logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 12 }} />
+                  {(biz.logo || biz.images?.[0])
+                    ? <img src={mediaUrl(biz.logo || biz.images?.[0])} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 12 }} />
                     : (biz.name ? biz.name.charAt(0).toUpperCase() : 'B')}
                 </div>
                 <div className="biz-body">

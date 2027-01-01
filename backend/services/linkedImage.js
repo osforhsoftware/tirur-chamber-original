@@ -204,11 +204,61 @@ async function storeDownloadedImage({ buffer, contentType }) {
   return `/api/public/uploads/${filename}`;
 }
 
+function validateUploadedImage(value, label = 'Image') {
+  if (/^\/api\/public\/uploads\/[a-f0-9-]+\.(?:jpg|png|webp|gif)$/i.test(value)) return;
+  if (/^https:\/\/\S+$/i.test(value)) return;
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) throw requestError(`${label} must be an uploaded JPG, PNG or WebP image.`, 400);
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length > MAX_IMAGE_BYTES || buffer.length === 0 || buffer.toString('base64') !== match[2]) {
+    throw requestError(`${label} must be 2 MB or smaller and contain valid image data.`, 400);
+  }
+  const validSignature = match[1] === 'image/jpeg'
+    ? buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+    : match[1] === 'image/png'
+      ? buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
+  if (!validSignature) throw requestError(`${label} content does not match its image type.`, 400);
+}
+
+async function persistUploadedImage(value, label = 'Image') {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return '';
+  if (/^\/api\/public\/uploads\/[a-f0-9-]+\.(?:jpg|png|webp|gif)$/i.test(trimmed)) return trimmed;
+  if (/^https:\/\/\S+$/i.test(trimmed)) return trimmed;
+  validateUploadedImage(trimmed, label);
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,/.exec(trimmed);
+  try {
+    return await storeDownloadedImage({
+      buffer: Buffer.from(trimmed.slice(trimmed.indexOf(',') + 1), 'base64'),
+      contentType: match[1],
+    });
+  } catch (error) {
+    console.error(`Could not store ${label} on disk. Keeping the uploaded image inline.`, error.message);
+    return trimmed;
+  }
+}
+
+async function persistUploadedImages(values, { maxCount = 8, label = 'Shop image' } = {}) {
+  if (values == null) return [];
+  if (!Array.isArray(values)) {
+    throw requestError(`${label}s must be provided as a list.`, 400);
+  }
+  const cleaned = values.map((item) => String(item || '').trim()).filter(Boolean);
+  if (cleaned.length > maxCount) {
+    throw requestError(`You can upload up to ${maxCount} ${label.toLowerCase()}s.`, 400);
+  }
+  return Promise.all(cleaned.map((item, idx) => persistUploadedImage(item, `${label} ${idx + 1}`)));
+}
+
 module.exports = {
   validatePublicImageUrl,
   downloadPublicImage,
   storeLinkedImage,
   storeDownloadedImage,
+  validateUploadedImage,
+  persistUploadedImage,
+  persistUploadedImages,
   readImageDimensions,
   UPLOAD_DIRECTORY,
 };

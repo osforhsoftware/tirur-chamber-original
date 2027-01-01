@@ -4,8 +4,9 @@ const Business = require('../models/Business');
 const Notification = require('../models/Notification');
 const QrCode = require('../models/QrCode');
 const { buildPublicUrl, ensureMembershipQr, expireElapsedMemberships, membershipExpiry } = require('../services/chamberMembership');
+const { persistUploadedImage } = require('../services/linkedImage');
 
-const safeUser = (user) => ({ _id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role, status: user.status });
+const safeUser = (user) => ({ _id: user._id, name: user.name, email: user.email, phone: user.phone, profileImage: user.profileImage || '', role: user.role, status: user.status });
 const safeMembership = (membership) => ({
   _id: membership._id,
   businessName: membership.businessName,
@@ -35,6 +36,18 @@ const getProfile = async (req, res) => res.json({ user: safeUser(req.currentUser
 const updateProfile = async (req, res) => {
   const allowed = ['name', 'email', 'phone'];
   Object.keys(req.body).forEach((key) => { if (allowed.includes(key) && req.body[key]) req.currentUser[key] = String(req.body[key]).trim(); });
+  if (Object.prototype.hasOwnProperty.call(req.body, 'profileImage')) {
+    const raw = req.body.profileImage;
+    if (raw === '' || raw === null) {
+      req.currentUser.profileImage = '';
+    } else {
+      try {
+        req.currentUser.profileImage = await persistUploadedImage(raw, 'Profile image');
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ message: err.message });
+      }
+    }
+  }
   await req.currentUser.save();
   const membership = await ChamberMembership.findOne({ user: req.currentUser._id });
   if (membership) {

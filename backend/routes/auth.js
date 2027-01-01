@@ -1,5 +1,5 @@
 const express = require('express');
-const { registerUser, loginUser, logoutUser, getCurrentUser, changePassword, requestPasswordReset, resetPassword } = require('../controllers/authController');
+const { registerUser, loginUser, logoutUser, getCurrentUser, updateProfileImage, changePassword, requestPasswordReset, resetPassword } = require('../controllers/authController');
 const { verifyToken } = require('../middleware/auth');
 
 const router = express.Router();
@@ -10,6 +10,7 @@ router.post('/logout', verifyToken, logoutUser);
 router.post('/forgot-password', requestPasswordReset);
 router.post('/reset-password', resetPassword);
 router.get('/me', verifyToken, getCurrentUser);
+router.patch('/profile-image', verifyToken, updateProfileImage);
 router.patch('/password', verifyToken, changePassword);
 
 module.exports = router;
